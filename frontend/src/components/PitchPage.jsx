@@ -653,6 +653,444 @@ function BudgetMock() {
   )
 }
 
+function LockIcon({ className = 'w-3.5 h-3.5' }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
+      <rect x="4" y="10" width="16" height="11" rx="2" />
+      <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+      <path d="M12 14v3" />
+    </svg>
+  )
+}
+
+const BYOM_ROWS = [
+  {
+    tier: 'cheap',
+    provider: 'groq',
+    model: TIERS.cheap.model,
+    price: `$${TIERS.cheap.priceIn.toFixed(3)} / $${TIERS.cheap.priceOut.toFixed(2)}`,
+    hint: 'gsk_••••7c1d',
+    tone: 'cheap',
+    label: 'Cheap',
+  },
+  {
+    tier: 'mid',
+    provider: 'openai',
+    model: 'gpt-4.1-mini',
+    price: '$0.40 / $1.60',
+    hint: 'sk-••••4f2a',
+    tone: 'mid',
+    label: 'Mid',
+  },
+  {
+    tier: 'frontier',
+    provider: 'anthropic',
+    model: 'claude-sonnet-4',
+    price: '$3.00 / $15.00',
+    hint: 'sk-ant-••••9b3e',
+    tone: 'frontier',
+    label: 'Frontier',
+  },
+]
+
+function ByomMock() {
+  return (
+    <div className="relative">
+      <div
+        aria-hidden
+        className="absolute -inset-4 rounded-[2rem] bg-gradient-to-br from-signal/12 via-transparent to-cool/12 blur-xl"
+      />
+      <div className="relative bg-surface border border-line rounded-2xl shadow-pop overflow-hidden">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-line bg-panel/60">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-signal shrink-0" />
+            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted truncate">
+              key config · support-bot-prod
+            </span>
+          </div>
+          <span className="font-mono text-[9px] text-cool border border-cool/30 bg-cool/10 rounded-full px-2 py-0.5 whitespace-nowrap">
+            BYOM active
+          </span>
+        </div>
+
+        <div className="p-5 md:p-6">
+          <div className="flex items-center justify-between gap-3 mb-5">
+            <div className="min-w-0">
+              <p className="font-mono text-[10px] text-muted mb-1">credential storage</p>
+              <p className="font-mono text-xs text-primary truncate">
+                server-side · 3 / 3 tiers
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 font-mono text-[9px] text-cool border border-cool/25 bg-cool/5 rounded-full px-2 py-1 shrink-0">
+              <LockIcon className="w-3 h-3" />
+              encrypted
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-line bg-base/60 overflow-hidden">
+            <div className="grid grid-cols-[auto_1fr_auto] gap-x-3 px-3.5 py-2 border-b border-line/70 font-mono text-[9px] uppercase tracking-wider text-muted">
+              <span>tier</span>
+              <span>provider / model</span>
+              <span className="text-right">price per 1M</span>
+            </div>
+            {BYOM_ROWS.map((row) => {
+              const style = TIER_STYLES[row.tone]
+              return (
+                <div
+                  key={row.tier}
+                  className="grid grid-cols-[auto_1fr_auto] gap-x-3 items-center px-3.5 py-2.5 border-b border-line/50 last:border-0"
+                >
+                  <span className={`inline-flex items-center gap-1.5 font-mono text-[10px] ${style.text}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${style.bar}`} />
+                    {row.label}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block font-mono text-[10px] text-primary truncate">
+                      {row.provider} / {row.model}
+                    </span>
+                    <span className="block font-mono text-[9px] text-muted truncate">
+                      {row.hint}
+                    </span>
+                  </span>
+                  <span className="font-mono text-[9px] text-muted text-right num-tabular">
+                    {row.price}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="mt-4 rounded-xl border border-signal/25 bg-signal/5 px-3.5 py-3">
+            <p className="font-mono text-[10px] text-signal leading-relaxed">
+              Switch a provider and the old credential is dropped. A secret can
+              never cross provider boundaries.
+            </p>
+          </div>
+
+          <p className="font-mono text-[9px] text-muted mt-3 leading-relaxed">
+            Example config. Any OpenAI-compatible endpoint works; you set the
+            model and the price. Precedence: request → key → account → server
+            default.
+          </p>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const DASHBOARD_TEAMS = [
+  {
+    name: 'Support',
+    spent: '$412.18',
+    cap: '$500',
+    pct: 82,
+    tone: 'signal',
+    note: 'cap → cheap',
+  },
+  {
+    name: 'Growth',
+    spent: '$96.42',
+    cap: '$250',
+    pct: 38,
+    tone: 'cool',
+    note: 'on track',
+  },
+  {
+    name: 'Platform',
+    spent: '$61.07',
+    cap: null,
+    pct: 0,
+    tone: 'muted',
+    note: 'no cap',
+  },
+]
+
+const DASHBOARD_KEYS = [
+  {
+    name: 'support-bot-prod',
+    hint: 'rw_live_••••4f2a',
+    team: 'Support',
+    ceiling: 'up to mid',
+    byom: 'active',
+    spend: '$142.18',
+  },
+  {
+    name: 'checkout-agent',
+    hint: 'rw_live_••••8c1d',
+    team: 'Growth',
+    ceiling: 'cheap only',
+    byom: 'default',
+    spend: '$38.42',
+  },
+  {
+    name: 'internal-copilot',
+    hint: 'rw_live_••••1b3e',
+    team: 'Platform',
+    ceiling: 'no ceiling',
+    byom: 'active',
+    spend: '$96.11',
+  },
+]
+
+function DashboardMock() {
+  return (
+    <div className="rounded-2xl border border-line bg-surface shadow-pop overflow-hidden">
+      <div className="flex items-center gap-2 px-4 py-2.5 border-b border-line bg-panel/60">
+        <span className="w-2.5 h-2.5 rounded-full bg-danger/60" />
+        <span className="w-2.5 h-2.5 rounded-full bg-signal/60" />
+        <span className="w-2.5 h-2.5 rounded-full bg-cool/60" />
+        <span className="font-mono text-[10px] text-muted ml-2">
+          routewise / dashboard
+        </span>
+        <span className="ml-auto font-mono text-[9px] uppercase tracking-wider text-muted border border-line rounded-full px-2 py-0.5">
+          owner view
+        </span>
+      </div>
+
+      <div className="flex min-h-[430px]">
+        <aside className="hidden sm:flex w-36 lg:w-40 shrink-0 flex-col border-r border-line bg-panel/30 p-3">
+          <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted px-2 mb-3">
+            workspace
+          </p>
+          <div className="space-y-1">
+            {['Overview', 'Teams', 'Keys', 'Routing', 'Logs'].map((item) => (
+              <div
+                key={item}
+                className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 font-mono text-[10px] ${
+                  item === 'Keys'
+                    ? 'bg-signal/10 text-signal border border-signal/20'
+                    : 'text-muted border border-transparent'
+                }`}
+              >
+                <span className="w-1 h-1 rounded-full bg-current" />
+                {item}
+              </div>
+            ))}
+          </div>
+          <div className="mt-auto pt-4 border-t border-line/70">
+            <p className="font-mono text-[9px] text-muted px-2 leading-relaxed">
+              Owner session
+              <br />
+              Supabase auth
+            </p>
+          </div>
+        </aside>
+
+        <div className="flex-1 min-w-0 p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-3 mb-4">
+            <div>
+              <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted mb-0.5">
+                Access
+              </p>
+              <h3 className="font-display text-lg font-semibold text-primary">
+                API keys
+              </h3>
+              <p className="font-mono text-[9px] text-muted mt-0.5">
+                One key per person or service. Caps are optional.
+              </p>
+            </div>
+            <span className="font-mono text-[10px] bg-signal text-white font-semibold px-3 py-1.5 rounded-lg whitespace-nowrap">
+              + New key
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-4">
+            {DASHBOARD_TEAMS.map((team) => {
+              const barTone =
+                team.tone === 'signal'
+                  ? 'bg-signal'
+                  : team.tone === 'cool'
+                    ? 'bg-cool'
+                    : 'bg-muted/40'
+              return (
+                <div
+                  key={team.name}
+                  className="rounded-xl border border-line bg-base/60 px-3 py-2.5"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-xs text-primary font-medium truncate">
+                      {team.name}
+                    </span>
+                    <span className="font-mono text-[9px] text-muted whitespace-nowrap">
+                      {team.spent}
+                      {team.cap ? ` / ${team.cap}` : ''}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-line/70 overflow-hidden mt-2">
+                    <div
+                      className={`h-full rounded-full ${barTone}`}
+                      style={{ width: `${team.pct}%` }}
+                    />
+                  </div>
+                  <p className="font-mono text-[8px] text-muted mt-1">
+                    {team.pct ? `${team.pct}% · ` : ''}
+                    {team.note}
+                  </p>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="rounded-xl border border-line overflow-hidden">
+            <div className="grid grid-cols-[1.5fr_0.8fr_0.8fr_0.7fr] gap-2 px-3 py-2 bg-panel/60 border-b border-line font-mono text-[8px] uppercase tracking-wider text-muted">
+              <span>key</span>
+              <span>ceiling</span>
+              <span>byom</span>
+              <span className="text-right">spend</span>
+            </div>
+            {DASHBOARD_KEYS.map((key) => (
+              <div
+                key={key.name}
+                className="grid grid-cols-[1.5fr_0.8fr_0.8fr_0.7fr] gap-2 items-center px-3 py-2.5 border-b border-line/50 last:border-0"
+              >
+                <span className="min-w-0">
+                  <span className="block text-[11px] text-primary truncate">
+                    {key.name}
+                  </span>
+                  <span className="block font-mono text-[8px] text-muted truncate">
+                    {key.hint} · {key.team}
+                  </span>
+                </span>
+                <span className="font-mono text-[9px] text-muted truncate">
+                  {key.ceiling}
+                </span>
+                <span
+                  className={`font-mono text-[8px] uppercase tracking-wider rounded-full px-1.5 py-0.5 text-center border truncate ${
+                    key.byom === 'active'
+                      ? 'text-cool border-cool/30 bg-cool/10'
+                      : 'text-muted border-line bg-panel'
+                  }`}
+                >
+                  {key.byom}
+                </span>
+                <span className="font-mono text-[9px] text-primary text-right num-tabular">
+                  {key.spend}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 mt-3">
+            <p className="font-mono text-[9px] text-muted leading-relaxed">
+              Every request logs tier, policy, reason, and real cost.
+            </p>
+            <span className="font-mono text-[9px] text-cool whitespace-nowrap">
+              live →
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function FeatureGlyph({ name }) {
+  const props = {
+    width: 18,
+    height: 18,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.6,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+  }
+  if (name === 'cache') {
+    return (
+      <svg {...props}>
+        <ellipse cx="12" cy="5" rx="7" ry="3" />
+        <path d="M5 5v6c0 1.7 3.1 3 7 3s7-1.3 7-3V5" />
+        <path d="M5 11v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />
+      </svg>
+    )
+  }
+  if (name === 'shield') {
+    return (
+      <svg {...props}>
+        <path d="M12 3 19 6v5c0 4.6-2.9 8.2-7 10-4.1-1.8-7-5.4-7-10V6l7-3Z" />
+        <path d="m8.5 11.8 2.1 2.1 4.8-4.8" />
+      </svg>
+    )
+  }
+  if (name === 'failover') {
+    return (
+      <svg {...props}>
+        <path d="M20 7h-7a4 4 0 0 0-4 4v2a4 4 0 0 1-4 4H4" />
+        <polyline points="17,4 20,7 17,10" />
+        <path d="M4 7h2a4 4 0 0 1 4 4v2a4 4 0 0 0 4 4h6" />
+        <polyline points="17,14 20,17 17,20" />
+      </svg>
+    )
+  }
+  if (name === 'stream') {
+    return (
+      <svg {...props}>
+        <path d="M4 7h10" />
+        <path d="M4 12h16" />
+        <path d="M4 17h7" />
+        <path d="M17 17h3" />
+      </svg>
+    )
+  }
+  if (name === 'tag') {
+    return (
+      <svg {...props}>
+        <path d="M20 13 13 20a2 2 0 0 1-2.8 0L4 13.8V4h9.8L20 10.2a2 2 0 0 1 0 2.8Z" />
+        <circle cx="8.5" cy="8.5" r="1.3" />
+      </svg>
+    )
+  }
+  return (
+    <svg {...props}>
+      <path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+      <path d="M10 21h4" />
+    </svg>
+  )
+}
+
+const EXTRA_FEATURES = [
+  {
+    icon: 'cache',
+    title: 'Semantic cache',
+    body: 'Near-duplicate queries are served from cache instantly. No model call, no marginal cost, no dropped quality.',
+  },
+  {
+    icon: 'shield',
+    title: 'Guardrails',
+    body: 'Known prompt-injection patterns are rejected and sensitive values are redacted before logging.',
+  },
+  {
+    icon: 'failover',
+    title: 'Circuit-breaker failover',
+    body: 'A rate limit or provider failure moves down the fallback chain instead of retrying the same dead tier. The circuit breaker stops the bleed.',
+  },
+  {
+    icon: 'stream',
+    title: 'Streaming',
+    body: 'Tokens stream to the client as they arrive, in the same OpenAI-compatible shape you already handle.',
+  },
+  {
+    icon: 'tag',
+    title: 'Feature tags',
+    body: 'Tag requests by feature or environment, then see which product surface is actually spending the money.',
+  },
+  {
+    icon: 'alert',
+    title: 'Spend alerts',
+    body: 'Webhooks for spend, error rate, and latency thresholds, so the invoice is not the first warning.',
+  },
+]
+
 const STEPS = [
   {
     n: '01',
@@ -974,6 +1412,10 @@ export default function PitchPage() {
                   <span className="w-1 h-1 rounded-full bg-cool" />
                   {DATASETS.emma.trainRows.toLocaleString()} labelled queries
                 </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-1 h-1 rounded-full bg-cool" />
+                  BYOM per key
+                </span>
               </div>
             </div>
 
@@ -1184,6 +1626,122 @@ export default function PitchPage() {
         </div>
       </section>
 
+      {/* ---------------------------------------------------------------- byom */}
+      <section className="border-b border-line">
+        <div className="max-w-6xl mx-auto px-6 py-16 sm:py-20">
+          <div className="grid lg:grid-cols-[0.95fr_1.05fr] gap-10 lg:gap-14 items-center">
+            <Reveal>
+              <div>
+                <SectionLabel>Bring your own model</SectionLabel>
+                <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight mb-4">
+                  Your models. Your keys. Your prices.
+                </h2>
+                <p className="text-muted text-sm leading-relaxed mb-6">
+                  RouteWise does not force you onto our provider accounts. Point
+                  any tier at any OpenAI-compatible endpoint — your provider, your
+                  model, your negotiated price. The routing, budgets, and audit
+                  trail stay exactly the same.
+                </p>
+                <ul className="space-y-3">
+                  {[
+                    'Per tier, per key: cheap, mid, and frontier can each use a different provider.',
+                    'Credentials are encrypted server-side and returned only as a masked hint.',
+                    'Switch providers and the stored credential is dropped — secrets never cross providers.',
+                    'Precedence is explicit: request → key → account → server default.',
+                  ].map((line) => (
+                    <li key={line} className="flex items-start gap-2.5 text-sm text-muted">
+                      <Check />
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-7 flex flex-wrap gap-3">
+                  <Link
+                    to="/guide#byom"
+                    className="inline-flex items-center gap-2 bg-signal text-white font-semibold text-sm px-5 py-2.5 rounded-full hover:brightness-110 shadow-card transition-all"
+                  >
+                    BYOM setup guide
+                    <ArrowRight />
+                  </Link>
+                  <Link
+                    to="/dashboard"
+                    className="inline-flex items-center gap-2 font-mono text-xs text-primary bg-base border border-line rounded-full px-5 py-2.5 hover:border-signal/50 hover:shadow-card transition-all"
+                  >
+                    Configure a key
+                  </Link>
+                </div>
+                <p className="font-mono text-[10px] text-muted mt-5 leading-relaxed">
+                  Because BYOM is per key, a support bot and a coding agent can use
+                  completely different models under the same workspace budget.
+                </p>
+              </div>
+            </Reveal>
+
+            <Reveal delay={60}>
+              <ByomMock />
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      {/* ------------------------------------------------------------ dashboard */}
+      <section className="border-b border-line bg-panel">
+        <div className="max-w-6xl mx-auto px-6 py-16 sm:py-20">
+          <Reveal>
+            <div className="max-w-2xl mb-10">
+              <SectionLabel tone="cool">The console</SectionLabel>
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight">
+                A budget you can see while it is being spent.
+              </h2>
+              <p className="text-muted text-sm leading-relaxed mt-4">
+                Keys, teams, caps, BYOM, and the reason behind every request. The
+                owner console is where governance stops being a spreadsheet.
+              </p>
+            </div>
+          </Reveal>
+
+          <Reveal delay={60}>
+            <DashboardMock />
+          </Reveal>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
+            {[
+              {
+                title: 'One key per owner',
+                body: 'A person or a service gets its own key, so spend and ceilings have a name attached.',
+              },
+              {
+                title: 'Tightest cap wins',
+                body: 'Team budgets and key ceilings are both enforced. The lower one decides the tier.',
+              },
+              {
+                title: 'Edit without a deploy',
+                body: 'Change a policy, ceiling, cache setting, or BYOM config from the console.',
+              },
+              {
+                title: 'Owner-only admin',
+                body: 'API keys authenticate traffic. They cannot open the dashboard or change governance.',
+              },
+            ].map((card) => (
+              <div
+                key={card.title}
+                className="bg-surface border border-line rounded-xl p-5"
+              >
+                <h3 className="font-display text-sm font-semibold mb-1.5">
+                  {card.title}
+                </h3>
+                <p className="text-muted text-xs leading-relaxed">{card.body}</p>
+              </div>
+            ))}
+          </div>
+
+          <p className="font-mono text-[10px] text-muted mt-5">
+            Preview of the owner console. Sign in to see live keys, teams, and
+            spend.
+          </p>
+        </div>
+      </section>
+
       {/* -------------------------------------------------------------- policies */}
       <section className="border-b border-line">
         <div className="max-w-6xl mx-auto px-6 py-16 sm:py-20">
@@ -1213,6 +1771,40 @@ export default function PitchPage() {
                     </span>
                   </div>
                   <p className="text-muted text-sm leading-relaxed">{policy.body}</p>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ------------------------------------------------------------ features */}
+      <section className="border-b border-line">
+        <div className="max-w-6xl mx-auto px-6 py-16 sm:py-20">
+          <Reveal>
+            <div className="max-w-2xl mb-10">
+              <SectionLabel>Beyond the router</SectionLabel>
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight">
+                The unglamorous features that keep the saving.
+              </h2>
+              <p className="text-muted text-sm leading-relaxed mt-4">
+                Routing is the headline. These are the parts that stop the bill
+                from leaking back out through retries, repeats, and blind spots.
+              </p>
+            </div>
+          </Reveal>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {EXTRA_FEATURES.map((feature, i) => (
+              <Reveal key={feature.title} delay={i * 50}>
+                <div className="h-full bg-surface border border-line rounded-2xl shadow-card p-5">
+                  <span className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-line bg-panel/60 text-signal mb-4">
+                    <FeatureGlyph name={feature.icon} />
+                  </span>
+                  <h3 className="font-display text-base font-semibold mb-1.5">
+                    {feature.title}
+                  </h3>
+                  <p className="text-muted text-sm leading-relaxed">{feature.body}</p>
                 </div>
               </Reveal>
             ))}
