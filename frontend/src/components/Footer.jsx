@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 const STACK = ['FastAPI', 'LightGBM', 'sentence-transformers', 'Groq', 'Ollama', 'Supabase', 'React']
 
 const PRODUCT_LINKS = [
+  { to: '/pitch', label: 'Why RouteWise' },
   { to: '/landing', label: 'Overview' },
   { to: '/calculator', label: 'Savings calculator' },
   { to: '/', label: 'Live demo' },

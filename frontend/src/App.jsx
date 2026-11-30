@@ -16,6 +16,7 @@ import { EASY_BAND_AB_FOOTNOTE } from './productMetrics'
 
 const PricingPage = lazy(() => import('./components/PricingTable'))
 const LandingPage = lazy(() => import('./components/LandingPage'))
+const PitchPage = lazy(() => import('./components/PitchPage'))
 const AboutPage = lazy(() => import('./components/AboutPage'))
 const AuthPage = lazy(() => import('./components/AuthPage'))
 const DashboardPage = lazy(() => import('./components/DashboardPage'))
@@ -35,6 +36,7 @@ const TermsPage = lazy(() => import('./components/TermsPage'))
 const TITLES = {
   '/': 'Routewise — Cost-aware LLM routing',
   '/landing': 'Routewise — Cost-aware LLM routing',
+  '/pitch': 'Routewise — Why RouteWise',
   '/models': 'Routewise — Models',
   '/pricing': 'Routewise — Models',
   '/metrics': 'Routewise — Live Metrics',
@@ -195,6 +197,12 @@ function HomePage({ configVersion, backendOnline, isDark, onNavigate }) {
               </svg>
             </Link>
             <Link
+              to="/pitch"
+              className="inline-flex items-center gap-2 font-mono text-xs text-primary bg-base border border-line rounded-full px-6 py-3 hover:border-signal/50 hover:shadow-card transition-all"
+            >
+              Why RouteWise
+            </Link>
+            <Link
               to="/models"
               className="inline-flex items-center gap-2 font-mono text-xs text-primary bg-base border border-line rounded-full px-6 py-3 hover:border-signal/50 hover:shadow-card transition-all"
             >
@@ -349,6 +357,7 @@ export default function App() {
           <Routes location={location}>
             <Route path="/" element={<HomePage configVersion={configVersion} backendOnline={backendOnline} isDark={isDark} />} />
             <Route path="/landing" element={<LandingPage />} />
+            <Route path="/pitch" element={<PitchPage />} />
             <Route path="/models" element={<PricingRoute onNavigate={handleNavigate} />} />
             <Route path="/pricing" element={<PricingRoute onNavigate={handleNavigate} />} />
             <Route path="/metrics" element={<MetricsDashboard isDark={isDark} backendOnline={backendOnline} />} />
