@@ -161,6 +161,13 @@ function TeamCard({ team, onChanged }) {
             <span className="text-danger">requests continue on the cheap tier</span>
           )}
         </div>
+        {team.forecast && team.monthly_budget_usd != null && (
+          <div className="mt-2 pt-2 border-t border-line/50 grid grid-cols-3 gap-2 font-mono text-[10px]">
+            <div><span className="text-muted block">Burn/day</span><span className="text-primary">${Number(team.forecast.daily_burn_usd || 0).toFixed(4)}</span></div>
+            <div><span className="text-muted block">Projected</span><span className={team.forecast.will_exceed_budget ? 'text-danger' : 'text-primary'}>${Number(team.forecast.projected_month_end_usd || 0).toFixed(2)}</span></div>
+            <div><span className="text-muted block">Runway</span><span className={team.forecast.runway_days != null && team.forecast.runway_days < 7 ? 'text-signal' : 'text-primary'}>{team.forecast.runway_days == null ? '—' : `${team.forecast.runway_days}d`}</span></div>
+          </div>
+        )}
       </div>
 
       {editingName && (

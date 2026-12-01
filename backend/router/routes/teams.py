@@ -6,6 +6,7 @@ finance owner recognises. A team also gives its keys a default spend tag, so
 requests show up under the team without anyone sending a header.
 """
 import logging
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
@@ -13,7 +14,7 @@ from sqlalchemy import func
 
 from router.auth import require_user
 from router.budgets import invalidate_team_cache, month_start, team_spend
-from router.db import ApiKey, SessionLocal, Team
+from router.db import ApiKey, RequestLog, SessionLocal, Team
 
 router = APIRouter()
 log = logging.getLogger("routewise.teams")
@@ -62,6 +63,36 @@ def _clean_name(name: str | None) -> str:
     return cleaned
 
 
+def _team_forecast(session, team_id: int, spent_this_month: float, budget: float | None) -> dict:
+    now = datetime.utcnow()
+    lookback_days = 7
+    since = now - timedelta(days=lookback_days)
+    recent = (
+        session.query(func.sum(RequestLog.cost_usd))
+        .filter(RequestLog.team_id == team_id, RequestLog.created_at >= since)
+        .scalar()
+        or 0.0
+    )
+    elapsed_window_days = max(1.0, min(lookback_days, (now - since).total_seconds() / 86400))
+    daily_burn = float(recent) / elapsed_window_days
+    month = month_start(now)
+    next_month = datetime(month.year + (1 if month.month == 12 else 0), 1 if month.month == 12 else month.month + 1, 1)
+    days_in_month = (next_month - month).days
+    day_of_month = (now - month).days + 1
+    days_remaining = max(0, days_in_month - day_of_month)
+    projected_month_end = float(spent_this_month) + daily_burn * days_remaining
+    runway_days = None
+    if budget is not None and daily_burn > 0:
+        runway_days = round(max(0.0, float(budget) - float(spent_this_month)) / daily_burn, 1)
+    return {
+        "daily_burn_usd": round(daily_burn, 6),
+        "projected_month_end_usd": round(projected_month_end, 6),
+        "days_remaining_in_month": days_remaining,
+        "runway_days": runway_days,
+        "will_exceed_budget": bool(budget is not None and projected_month_end > float(budget)),
+    }
+
+
 def _serialize(session, team: Team) -> dict:
     spent = team_spend(session, team.id, month_start())
     budget = team.monthly_budget_usd
@@ -84,6 +115,8 @@ def _serialize(session, team: Team) -> dict:
         else:
             state = "ok"
 
+    forecast = _team_forecast(session, team.id, spent, budget)
+
     return {
         "id": team.id,
         "name": team.name,
@@ -94,6 +127,7 @@ def _serialize(session, team: Team) -> dict:
         "state": state,
         "key_count": int(key_count),
         "created_at": team.created_at.isoformat() if team.created_at else None,
+        "forecast": forecast,
     }
 
 
