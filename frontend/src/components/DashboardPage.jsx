@@ -1756,6 +1756,13 @@ export default function DashboardPage() {
                         onCancel={() => setEditingBudget(null)}
                       />
                     </div>
+                    {k.forecast && k.monthly_budget_usd != null && (
+                      <div className="mt-2 pt-2 border-t border-line/50 grid grid-cols-3 gap-2 font-mono text-[10px]">
+                        <div><span className="text-muted block">Burn/day</span><span className="text-primary">${Number(k.forecast.daily_burn_usd || 0).toFixed(4)}</span></div>
+                        <div><span className="text-muted block">Projected</span><span className={k.forecast.will_exceed_budget ? 'text-danger' : 'text-primary'}>${Number(k.forecast.projected_month_end_usd || 0).toFixed(2)}</span></div>
+                        <div><span className="text-muted block">Runway</span><span className={k.forecast.runway_days != null && k.forecast.runway_days < 7 ? 'text-signal' : 'text-primary'}>{k.forecast.runway_days == null ? '—' : `${k.forecast.runway_days}d`}</span></div>
+                      </div>
+                    )}
                     {teams.length > 0 && (
                       <label className="flex items-center gap-1.5 mt-1.5 font-mono text-[10px] text-muted">
                         team:
