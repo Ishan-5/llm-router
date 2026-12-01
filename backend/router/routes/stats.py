@@ -1,7 +1,11 @@
 import logging
 from collections import defaultdict
 from datetime import datetime, timedelta
-from fastapi import APIRouter, HTTPException, Depends
+import csv
+import io
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
 from router.db import SessionLocal, RequestLog, ApiKey, UserSettings
@@ -366,6 +370,137 @@ def get_analytics(api_key: ApiKey = Depends(require_api_key)):
             "budget_downgrades_this_month": int(downgraded),
             "forecast": forecast,
         }
+    finally:
+        session.close()
+
+
+def _csv_response(filename: str, fieldnames: list[str], rows: list[dict]) -> Response:
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({k: ("" if row.get(k) is None else row.get(k)) for k in fieldnames})
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/export/chargeback.csv")
+def export_chargeback(days: int = 30, auth=Depends(require_any_auth)):
+    """Download spend breakdown for finance/chargeback. No PII beyond team/key/tag labels."""
+    days = max(1, min(days, 365))
+    since = datetime.utcnow() - timedelta(days=days)
+    session = SessionLocal()
+    try:
+        if auth["type"] == "api_key" and auth["record"]:
+            base_filter = [RequestLog.api_key_id == auth["record"].id, RequestLog.created_at >= since]
+            key_name_map = {auth["record"].id: auth["record"].name or f"key-{auth['record'].id}"}
+        else:
+            keys = (
+                session.query(ApiKey.id, ApiKey.name)
+                .filter(ApiKey.user_id == auth["user_id"], ApiKey.is_active == True)
+                .all()
+            )
+            key_ids = [k.id for k in keys]
+            key_name_map = {k.id: k.name or f"key-{k.id}" for k in keys}
+            if not key_ids:
+                return _csv_response(f"routewise-chargeback-{days}d.csv", ["group_type", "group", "requests", "cost_usd", "hypothetical_frontier_usd", "savings_usd"], [])
+            base_filter = [RequestLog.api_key_id.in_(key_ids), RequestLog.created_at >= since]
+
+        frontier_cfg = MODEL_CONFIG["frontier"]
+        price_in = frontier_cfg["price_per_m_input"]
+        price_out = frontier_cfg["price_per_m_output"]
+        rows = []
+
+        def add_group(group_type, group, requests, cost, in_tok, out_tok, cache_hits=0):
+            cost = float(cost or 0.0)
+            hypothetical = (int(in_tok or 0) / 1_000_000 * price_in) + (int(out_tok or 0) / 1_000_000 * price_out)
+            rows.append({
+                "group_type": group_type,
+                "group": group,
+                "requests": int(requests or 0),
+                "cache_hits": int(cache_hits or 0),
+                "cost_usd": round(cost, 6),
+                "hypothetical_frontier_usd": round(hypothetical, 6),
+                "savings_usd": round(max(0.0, hypothetical - cost), 6),
+            })
+
+        # By team
+        team_rows = (
+            session.query(
+                RequestLog.team_id,
+                func.count(RequestLog.id),
+                func.sum(RequestLog.cost_usd),
+                func.sum(RequestLog.input_tokens),
+                func.sum(RequestLog.output_tokens),
+                func.sum(func.cast(RequestLog.cache_hit, Integer)) if False else None,
+            )
+            .filter(*base_filter)
+            .group_by(RequestLog.team_id)
+            .all()
+        )
+        # SQLite/Postgres compatible cache hit count per group
+        team_cache = dict(
+            session.query(RequestLog.team_id, func.count(RequestLog.id))
+            .filter(*base_filter, RequestLog.cache_hit == True)
+            .group_by(RequestLog.team_id)
+            .all()
+        )
+        for team_id, requests, cost, in_tok, out_tok, _ in team_rows:
+            add_group("team", team_id or "(untagged)", requests, cost, in_tok, out_tok, team_cache.get(team_id, 0))
+
+        # By feature tag
+        tag_rows = (
+            session.query(
+                RequestLog.feature_tag,
+                func.count(RequestLog.id),
+                func.sum(RequestLog.cost_usd),
+                func.sum(RequestLog.input_tokens),
+                func.sum(RequestLog.output_tokens),
+            )
+            .filter(*base_filter)
+            .group_by(RequestLog.feature_tag)
+            .all()
+        )
+        tag_cache = dict(
+            session.query(RequestLog.feature_tag, func.count(RequestLog.id))
+            .filter(*base_filter, RequestLog.cache_hit == True)
+            .group_by(RequestLog.feature_tag)
+            .all()
+        )
+        for tag, requests, cost, in_tok, out_tok in tag_rows:
+            add_group("feature_tag", tag or "(untagged)", requests, cost, in_tok, out_tok, tag_cache.get(tag, 0))
+
+        # By key (owner view only; API key auth gets only its own key anyway)
+        key_rows = (
+            session.query(
+                RequestLog.api_key_id,
+                func.count(RequestLog.id),
+                func.sum(RequestLog.cost_usd),
+                func.sum(RequestLog.input_tokens),
+                func.sum(RequestLog.output_tokens),
+            )
+            .filter(*base_filter)
+            .group_by(RequestLog.api_key_id)
+            .all()
+        )
+        key_cache = dict(
+            session.query(RequestLog.api_key_id, func.count(RequestLog.id))
+            .filter(*base_filter, RequestLog.cache_hit == True)
+            .group_by(RequestLog.api_key_id)
+            .all()
+        )
+        for key_id, requests, cost, in_tok, out_tok in key_rows:
+            add_group("api_key", key_name_map.get(key_id, f"key-{key_id}"), requests, cost, in_tok, out_tok, key_cache.get(key_id, 0))
+
+        rows.sort(key=lambda r: (r["group_type"], -r["cost_usd"], r["group"]))
+        return _csv_response(
+            f"routewise-chargeback-{days}d.csv",
+            ["group_type", "group", "requests", "cache_hits", "cost_usd", "hypothetical_frontier_usd", "savings_usd"],
+            rows,
+        )
     finally:
         session.close()
 
