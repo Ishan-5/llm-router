@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../supabase'
 import { API_BASE } from '../config'
-import { fetchLogs, fetchLogDetail, fetchAnalytics, fetchTeams, fetchProviders, describeRequestError } from '../api'
+import { fetchLogs, fetchLogDetail, fetchAnalytics, fetchTeams, fetchProviders, simulateRouting, describeRequestError } from '../api'
 import RequestLogs from './RequestLogs'
 import CostAnalytics from './CostAnalytics'
 import ApiPlayground from './ApiPlayground'
@@ -363,6 +363,11 @@ const TAB_META = {
     title: 'Analytics',
     sub: 'Where the money went, and what routing saved.',
   },
+  replay: {
+    eyebrow: 'What-if',
+    title: 'Policy replay',
+    sub: 'Replay your traffic or sample prompts through another policy before you change it.',
+  },
   logs: {
     eyebrow: 'Audit',
     title: 'Request logs',
@@ -518,6 +523,201 @@ function BudgetControl({ label, suffix, value, editing, draft, saving, onStart, 
         ? `${label} budget: none — set one`
         : `${label} budget: $${value.toFixed(2)}${suffix} — edit`}
     </button>
+  )
+}
+
+const REPLAY_SAMPLE = [
+  'What is the capital of France?',
+  'Summarize this support ticket in one sentence: my package was marked delivered, but it never arrived.',
+  'Design a multi-region rate limiter that stays correct during partitions, and explain the trade-offs.',
+]
+
+function money(v) {
+  if (v == null || !Number.isFinite(Number(v))) return '—'
+  const n = Number(v)
+  if (Math.abs(n) >= 1) return `$${n.toFixed(2)}`
+  return `$${n.toFixed(4)}`
+}
+
+function ReplayTab({ apiKey }) {
+  const [source, setSource] = useState('logs')
+  const [limit, setLimit] = useState(100)
+  const [policy, setPolicy] = useState('generic')
+  const [threshold, setThreshold] = useState(1.0)
+  const [maxTier, setMaxTier] = useState('')
+  const [queriesText, setQueriesText] = useState(REPLAY_SAMPLE.join('\n'))
+  const [running, setRunning] = useState(false)
+  const [error, setError] = useState(null)
+  const [result, setResult] = useState(null)
+
+  async function run() {
+    setRunning(true)
+    setError(null)
+    try {
+      const payload = {
+        source,
+        limit: Number(limit) || 100,
+        policy,
+        threshold: Number(threshold),
+        max_tier: maxTier || null,
+      }
+      if (source === 'queries') {
+        payload.queries = queriesText.split('\n').map((q) => q.trim()).filter(Boolean)
+      }
+      const data = await simulateRouting(payload, apiKey)
+      setResult(data)
+    } catch (e) {
+      setError(describeRequestError(e))
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const rows = result?.rows || []
+  const summary = result?.summary
+
+  return (
+    <div className="space-y-4">
+      <Panel title="Replay setup" action={<span className="font-mono text-[10px] text-muted">no LLM calls</span>}>
+        <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-4">
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+              {['logs', 'queries'].map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setSource(s)}
+                  className={`font-mono text-[10px] uppercase tracking-wider px-3 py-1.5 rounded-full border transition ${source === s ? 'border-signal bg-signal/10 text-signal' : 'border-line text-muted hover:text-primary'}`}
+                >
+                  {s === 'logs' ? 'Replay logs' : 'Sample prompts'}
+                </button>
+              ))}
+            </div>
+            {source === 'logs' ? (
+              <label className="block">
+                <span className="font-mono text-[10px] text-muted block mb-1">Recent requests to replay</span>
+                <input type="number" min="1" max="500" value={limit} onChange={(e) => setLimit(e.target.value)} className="w-40 bg-base border border-line rounded-lg px-3 py-2 text-sm text-primary focus:outline-none focus:border-signal" />
+              </label>
+            ) : (
+              <label className="block">
+                <span className="font-mono text-[10px] text-muted block mb-1">One prompt per line</span>
+                <textarea value={queriesText} onChange={(e) => setQueriesText(e.target.value)} rows={6} className="w-full bg-base border border-line rounded-lg px-3 py-2 text-sm text-primary focus:outline-none focus:border-signal resize-y" />
+              </label>
+            )}
+            <p className="font-mono text-[10px] text-muted leading-relaxed">
+              Replay uses the real difficulty scorer and policy cuts. It estimates cost from the tier's configured prices. It does not call an LLM, and it does not reproduce live cache hits or provider failures.
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            <label className="block">
+              <span className="font-mono text-[10px] text-muted block mb-1">Policy</span>
+              <select value={policy} onChange={(e) => setPolicy(e.target.value)} className="w-full bg-base border border-line rounded-lg px-3 py-2 text-sm text-primary focus:outline-none focus:border-signal">
+                <option value="generic">emma · generic</option>
+                <option value="3tier">lisa · 3tier support</option>
+                <option value="2tier">kate · 2tier support</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="font-mono text-[10px] text-muted block mb-1">Sensitivity threshold ({Number(threshold).toFixed(2)})</span>
+              <input type="range" min="0" max="2" step="0.1" value={threshold} onChange={(e) => setThreshold(e.target.value)} disabled={policy !== 'generic'} className="w-full" />
+              <span className="font-mono text-[9px] text-muted">Only emma/generic uses the threshold slider.</span>
+            </label>
+            <label className="block">
+              <span className="font-mono text-[10px] text-muted block mb-1">Max tier ceiling</span>
+              <select value={maxTier} onChange={(e) => setMaxTier(e.target.value)} className="w-full bg-base border border-line rounded-lg px-3 py-2 text-sm text-primary focus:outline-none focus:border-signal">
+                <option value="">No ceiling</option>
+                <option value="cheap">cheap only</option>
+                <option value="mid">up to mid</option>
+                <option value="frontier">up to frontier</option>
+              </select>
+            </label>
+            <button onClick={run} disabled={running} className="inline-flex items-center gap-2 bg-signal text-white font-semibold text-sm px-5 py-2.5 rounded-lg hover:brightness-110 transition disabled:opacity-50">
+              {running ? 'Replaying…' : 'Run replay'}
+            </button>
+            {error && <p className="font-mono text-[10px] text-danger">{error}</p>}
+          </div>
+        </div>
+      </Panel>
+
+      {summary && (
+        <>
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+            <StatTile label="Projected cost" value={money(summary.projected_cost_usd)} hint={summary.actual_cost_usd != null ? `actual ${money(summary.actual_cost_usd)}` : 'sample prompts'} accent="text-signal" />
+            <StatTile label="Vs frontier" value={money(summary.saved_vs_frontier_usd)} hint={`${summary.savings_vs_frontier_pct}% saved`} accent="text-cool" />
+            <StatTile label="Tier changes" value={summary.tier_changes} hint={`${summary.escalations} up / ${summary.deescalations} down`} accent={summary.escalations > 0 ? 'text-signal' : 'text-muted'} />
+            <StatTile label="Requests replayed" value={summary.requests} hint={summary.max_tier ? `ceiling ${summary.max_tier}` : 'no ceiling'} />
+          </div>
+
+          <Panel title="Projected tier mix">
+            <div className="flex flex-wrap gap-3">
+              {['cheap', 'mid', 'frontier'].map((tier) => (
+                <div key={tier} className="rounded-xl border border-line bg-base/60 px-4 py-3 min-w-[120px]">
+                  <p className="font-mono text-[9px] uppercase tracking-wider text-muted">{tier}</p>
+                  <p className="font-display text-2xl font-bold text-primary num-tabular">{summary.projected_tier_counts?.[tier] || 0}</p>
+                </div>
+              ))}
+            </div>
+          </Panel>
+
+          <Panel title="Replay rows" action={<span className="font-mono text-[10px] text-muted">{rows.length} rows</span>}>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[860px] text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-line font-mono text-[9px] uppercase tracking-wider text-muted">
+                    <th className="px-2 py-2 font-normal">query</th>
+                    <th className="px-2 py-2 font-normal">score</th>
+                    <th className="px-2 py-2 font-normal">actual</th>
+                    <th className="px-2 py-2 font-normal">projected</th>
+                    <th className="px-2 py-2 font-normal text-right">actual $</th>
+                    <th className="px-2 py-2 font-normal text-right">projected $</th>
+                    <th className="px-2 py-2 font-normal text-right">delta</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.slice(0, 50).map((row) => {
+                    const delta = row.actual_cost_usd == null ? null : row.projected_cost_usd - row.actual_cost_usd
+                    return (
+                      <tr key={row.id} className="border-b border-line/50 last:border-0 align-top">
+                        <td className="px-2 py-2 text-xs text-primary max-w-[360px]"><div className="line-clamp-2">{row.query}</div></td>
+                        <td className="px-2 py-2 font-mono text-[10px] text-muted num-tabular">{row.difficulty_score?.toFixed(2)}</td>
+                        <td className="px-2 py-2 font-mono text-[10px] text-muted">{row.actual_tier || '—'}</td>
+                        <td className="px-2 py-2 font-mono text-[10px] text-primary">
+                          {row.projected_tier}
+                          {row.changed ? <span className="ml-1 text-signal">changed</span> : null}
+                          {row.capped_by_max_tier ? <span className="ml-1 text-muted">capped</span> : null}
+                        </td>
+                        <td className="px-2 py-2 font-mono text-[10px] text-muted text-right num-tabular">{money(row.actual_cost_usd)}</td>
+                        <td className="px-2 py-2 font-mono text-[10px] text-primary text-right num-tabular">{money(row.projected_cost_usd)}</td>
+                        <td className={`px-2 py-2 font-mono text-[10px] text-right num-tabular ${delta == null ? 'text-muted' : delta > 0 ? 'text-danger' : delta < 0 ? 'text-cool' : 'text-muted'}`}>
+                          {delta == null ? '—' : `${delta > 0 ? '+' : ''}${money(delta).replace('$', '$')}`}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+        </>
+      )}
+
+      {!summary && !running && (
+        <Panel title="What this is good for">
+          <div className="grid sm:grid-cols-3 gap-3">
+            {[
+              ['Policy changes', 'See how many requests would move tiers before changing emma/lisa/kate in production.'],
+              ['Budget caps', 'Test a max-tier ceiling and see the cost/quality tradeoff on real traffic.'],
+              ['Sales proof', 'Turn “routing saves money” into a concrete before/after replay.'],
+            ].map(([title, body]) => (
+              <div key={title} className="rounded-xl border border-line bg-base/50 p-4">
+                <p className="font-display text-sm font-semibold text-primary mb-1">{title}</p>
+                <p className="text-xs text-muted leading-relaxed">{body}</p>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+    </div>
   )
 }
 
@@ -1027,6 +1227,7 @@ export default function DashboardPage() {
     ...(hasKeys ? [
       { id: 'playground', label: 'Playground' },
       { id: 'analytics', label: 'Analytics' },
+      { id: 'replay', label: 'Replay' },
       { id: 'logs', label: 'Request logs' },
       { id: 'alerts', label: 'Alerts' },
     ] : []),
@@ -1760,6 +1961,15 @@ export default function DashboardPage() {
                 <KeySwitcher keys={keys} selectedKeyId={selectedKeyId} onChange={setSelectedKeyId} mask={maskKey} />
               </div>
               <CostAnalytics key={`analytics:${selectedKey?.id}:${refreshToken}`} apiKey={selectedKey?.key} />
+            </div>
+          )}
+
+          {activeTab === 'replay' && hasKeys && (
+            <div>
+              <div className="mb-4">
+                <KeySwitcher keys={keys} selectedKeyId={selectedKeyId} onChange={setSelectedKeyId} mask={maskKey} />
+              </div>
+              <ReplayTab key={`replay:${selectedKey?.id}:${refreshToken}`} apiKey={selectedKey?.key} />
             </div>
           )}
 
