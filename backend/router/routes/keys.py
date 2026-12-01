@@ -1,9 +1,10 @@
 import secrets
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, field_validator
-from router.db import SessionLocal, ApiKey, Team, KeyProviderConfig
+from sqlalchemy import func
+from router.db import SessionLocal, ApiKey, Team, KeyProviderConfig, RequestLog
 from router.auth import require_user, invalidate_key_cache
 from router.key_prefs import POLICIES, TIERS
 from router.config import SUPPORTED_PROVIDERS
@@ -227,10 +228,41 @@ def _byom_summary(session, key_id) -> dict:
     }
 
 
+def _key_forecast(session, api_key_id: int, spent_this_month: float, budget: float | None) -> dict:
+    now = datetime.utcnow()
+    lookback_days = 7
+    since = now - timedelta(days=lookback_days)
+    recent = (
+        session.query(func.sum(RequestLog.cost_usd))
+        .filter(RequestLog.api_key_id == api_key_id, RequestLog.created_at >= since)
+        .scalar()
+        or 0.0
+    )
+    elapsed_window_days = max(1.0, min(lookback_days, (now - since).total_seconds() / 86400))
+    daily_burn = float(recent) / elapsed_window_days
+    month = month_start(now)
+    next_month = datetime(month.year + (1 if month.month == 12 else 0), 1 if month.month == 12 else month.month + 1, 1)
+    days_in_month = (next_month - month).days
+    day_of_month = (now - month).days + 1
+    days_remaining = max(0, days_in_month - day_of_month)
+    projected_month_end = float(spent_this_month) + daily_burn * days_remaining
+    runway_days = None
+    if budget is not None and daily_burn > 0:
+        runway_days = round(max(0.0, float(budget) - float(spent_this_month)) / daily_burn, 1)
+    return {
+        "daily_burn_usd": round(daily_burn, 6),
+        "projected_month_end_usd": round(projected_month_end, 6),
+        "days_remaining_in_month": days_remaining,
+        "runway_days": runway_days,
+        "will_exceed_budget": bool(budget is not None and projected_month_end > float(budget)),
+    }
+
+
 def _serialize(record: ApiKey, session) -> dict:
     team = get_team(session, record.team_id)
     status = budget_status(record, session)
     spent_month = key_spend(session, record.id, month_start())
+    monthly_budget = record.monthly_budget_usd
     return {
         "id": record.id,
         "key": record.key,
@@ -238,7 +270,7 @@ def _serialize(record: ApiKey, session) -> dict:
         "team_id": record.team_id,
         "team_name": team.name if team else None,
         "daily_budget_usd": record.daily_budget_usd,
-        "monthly_budget_usd": record.monthly_budget_usd,
+        "monthly_budget_usd": monthly_budget,
         "default_policy": record.default_policy,
         "max_tier": record.max_tier,
         "default_threshold": record.default_threshold,
@@ -246,6 +278,7 @@ def _serialize(record: ApiKey, session) -> dict:
         "byom": _byom_summary(session, record.id),
         "spent_this_month": round(spent_month, 6),
         "budget": status.as_dict(),
+        "forecast": _key_forecast(session, record.id, spent_month, monthly_budget),
         "created_at": record.created_at.isoformat(),
     }
 
