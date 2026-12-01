@@ -307,6 +307,27 @@ export async function fetchAnalytics(key) {
   return res.json()
 }
 
+export async function fetchSpendInsights(windowHours = 24, key) {
+  const authKey = key || API_KEY
+  const headers = {}
+  if (authKey) {
+    headers['Authorization'] = `Bearer ${authKey}`
+  } else {
+    try {
+      const { supabase } = await import('./supabase')
+      const { data: { session } } = await supabase.auth.getSession()
+      if (session?.access_token) headers['Authorization'] = `Bearer ${session.access_token}`
+    } catch {}
+  }
+  if (!headers['Authorization']) throw new Error('Sign in or configure an API key to view spend insights')
+  const res = await fetch(`${API_BASE}/spend-insights?window_hours=${encodeURIComponent(windowHours)}`, { headers })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to load spend insights')
+  }
+  return res.json()
+}
+
 export async function downloadChargebackCsv(days = 30, key) {
   const authKey = key || API_KEY
   const headers = {}
