@@ -1,14 +1,15 @@
 import logging
 from collections import defaultdict
+from datetime import datetime, timedelta
 from fastapi import APIRouter, HTTPException, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
-from router.db import SessionLocal, RequestLog, ApiKey
+from router.db import SessionLocal, RequestLog, ApiKey, UserSettings
 from router.auth import require_api_key, require_any_auth
 from router.budgets import budget_status, month_start
 from router.config import MODEL_CONFIG
 from router.auth import is_admin_user_id
-from predict_difficulty import score_to_tier
+from predict_difficulty import score_to_tier, predict_difficulty
 
 router = APIRouter()
 log = logging.getLogger("routewise")
@@ -293,6 +294,59 @@ def get_analytics(api_key: ApiKey = Depends(require_api_key)):
             .scalar()
             or 0
         )
+
+        # Forecast: recent burn rate -> projected month-end spend/runway. Uses the
+        # last 7 days (or less if the key is new) so a quiet first week doesn't
+        # understate a busy current day.
+        now = datetime.utcnow()
+        lookback_days = 7
+        since = now - timedelta(days=lookback_days)
+        recent_rows = (
+            session.query(func.date(RequestLog.created_at).label("day"), func.sum(RequestLog.cost_usd))
+            .filter(*base_filter, RequestLog.created_at >= since)
+            .group_by("day")
+            .all()
+        )
+        by_day = {str(day): float(cost or 0) for day, cost in recent_rows}
+        recent_daily = []
+        for i in range(lookback_days - 1, -1, -1):
+            day = (now.date() - timedelta(days=i)).isoformat()
+            recent_daily.append({"date": day, "cost": round(by_day.get(day, 0.0), 6)})
+        recent_total = sum(d["cost"] for d in recent_daily)
+        active_days = max(1, len([d for d in recent_daily if d["cost"] > 0]) or 1)
+        # Use elapsed days in window for burn rate, but never below 1.
+        elapsed_window_days = max(1.0, min(lookback_days, (now - since).total_seconds() / 86400))
+        daily_burn = recent_total / elapsed_window_days
+        month = month_start(now)
+        next_month = datetime(month.year + (1 if month.month == 12 else 0), 1 if month.month == 12 else month.month + 1, 1)
+        days_in_month = (next_month - month).days
+        day_of_month = (now - month).days + 1
+        days_remaining = max(0, days_in_month - day_of_month)
+        month_to_date = sum(float(cost or 0) for day, cost, _, _ in daily_rows if str(day) >= month.date().isoformat())
+        # daily_rows is limited to 30 days desc; for month-to-date use direct query.
+        month_to_date = float(
+            session.query(func.sum(RequestLog.cost_usd))
+            .filter(*base_filter, RequestLog.created_at >= month)
+            .scalar()
+            or 0.0
+        )
+        projected_month_end = month_to_date + daily_burn * days_remaining
+        budget_limit = budget.budget_usd if budget.budget_usd is not None else None
+        runway_days = None
+        if budget_limit is not None and daily_burn > 0:
+            remaining = max(0.0, budget_limit - month_to_date)
+            runway_days = round(remaining / daily_burn, 1)
+        forecast = {
+            "window_days": lookback_days,
+            "daily_burn_usd": round(daily_burn, 6),
+            "month_to_date_usd": round(month_to_date, 6),
+            "projected_month_end_usd": round(projected_month_end, 6),
+            "days_remaining_in_month": days_remaining,
+            "budget_usd": budget_limit,
+            "runway_days": runway_days,
+            "will_exceed_budget": bool(budget_limit is not None and projected_month_end > budget_limit),
+            "recent_daily": recent_daily,
+        }
         return {
             "summary": {
                 "total_requests": total_requests, "total_cost": round(total_cost, 6),
@@ -310,6 +364,7 @@ def get_analytics(api_key: ApiKey = Depends(require_api_key)):
             "teams": teams, "team_count": team_count,
             "budget": budget.as_dict(),
             "budget_downgrades_this_month": int(downgraded),
+            "forecast": forecast,
         }
     finally:
         session.close()
@@ -401,6 +456,226 @@ GENERIC_EVAL = {
     "holdout_rows": 783,
     "source": "MODEL_SPEC.md — 783 held-out Claude-gold general rows, balanced thresholds (cheap ≤ 4.5 / frontier ≥ 6.0)",
 }
+
+
+class SimulateRequest(BaseModel):
+    source: str = "logs"  # logs | queries
+    limit: int = Field(default=100, ge=1, le=500)
+    queries: list[str] = Field(default_factory=list, max_length=50)
+    policy: str = "generic"  # generic | 3tier | 2tier
+    threshold: float = Field(default=1.0, ge=0.0, le=2.0)
+    max_tier: str | None = None
+
+    @field_validator("source")
+    @classmethod
+    def _source(cls, v):
+        if v not in ("logs", "queries"):
+            raise ValueError("source must be logs or queries")
+        return v
+
+    @field_validator("policy")
+    @classmethod
+    def _policy(cls, v):
+        if v not in ("generic", "2tier", "3tier"):
+            raise ValueError("policy must be generic, 2tier, or 3tier")
+        return v
+
+    @field_validator("max_tier")
+    @classmethod
+    def _max_tier(cls, v):
+        if v is not None and v not in ("cheap", "mid", "frontier"):
+            raise ValueError("max_tier must be cheap, mid, or frontier")
+        return v
+
+
+def _simulate_tier(score: float, policy: str, threshold: float, max_tier: str | None):
+    if policy == "generic":
+        tier, cheap_ceil, frontier_floor = score_to_tier(score, margin=threshold)
+    else:
+        from router.support_policy import _get_policy
+
+        p = _get_policy(policy)
+        tier = p.tier_for(score)
+        cheap_ceil, frontier_floor = p.cheap_ceil, p.frontier_floor
+
+    available = ["cheap", "frontier"] if policy == "2tier" else ["cheap", "mid", "frontier"]
+    rank = {"cheap": 0, "mid": 1, "frontier": 2}
+    if max_tier:
+        cap = rank[max_tier]
+        available = [t for t in available if rank[t] <= cap] or [available[0]]
+    capped = tier not in available
+    if capped:
+        tier = available[-1]
+    return tier, capped, round(float(cheap_ceil), 3), round(float(frontier_floor), 3)
+
+
+def _simulate_cost(tier: str, in_tok: int, out_tok: int) -> float:
+    prices = MODEL_CONFIG.get(tier) or MODEL_CONFIG["cheap"]
+    return (in_tok or 0) / 1_000_000 * prices["price_per_m_input"] + (out_tok or 0) / 1_000_000 * prices["price_per_m_output"]
+
+
+@router.post("/simulate")
+def simulate(req: SimulateRequest, auth=Depends(require_any_auth)):
+    """Replay logged traffic or sample queries through a policy without calling any LLM."""
+    session = SessionLocal()
+    try:
+        rows = []
+        if req.source == "logs":
+            if auth["type"] == "api_key" and auth["record"]:
+                base_filter = [
+                    RequestLog.api_key_id == auth["record"].id,
+                    RequestLog.cache_hit == False,
+                    RequestLog.tier != "web",
+                    RequestLog.difficulty_score.isnot(None),
+                ]
+            else:
+                key_ids = [
+                    k.id
+                    for k in session.query(ApiKey.id)
+                    .filter(ApiKey.user_id == auth["user_id"], ApiKey.is_active == True)
+                    .all()
+                ]
+                if not key_ids:
+                    return {"message": "No API keys found.", "rows": [], "summary": None}
+                base_filter = [
+                    RequestLog.api_key_id.in_(key_ids),
+                    RequestLog.cache_hit == False,
+                    RequestLog.tier != "web",
+                    RequestLog.difficulty_score.isnot(None),
+                ]
+            logs = (
+                session.query(
+                    RequestLog.id,
+                    RequestLog.query,
+                    RequestLog.difficulty_score,
+                    RequestLog.tier,
+                    RequestLog.intended_tier,
+                    RequestLog.cost_usd,
+                    RequestLog.input_tokens,
+                    RequestLog.output_tokens,
+                    RequestLog.created_at,
+                    RequestLog.team_id,
+                    RequestLog.feature_tag,
+                )
+                .filter(*base_filter)
+                .order_by(RequestLog.created_at.desc())
+                .limit(req.limit)
+                .all()
+            )
+            for r in logs:
+                rows.append(
+                    {
+                        "id": r.id,
+                        "query": (r.query or "")[:220],
+                        "actual_tier": r.tier,
+                        "actual_cost_usd": float(r.cost_usd or 0),
+                        "input_tokens": int(r.input_tokens or 0),
+                        "output_tokens": int(r.output_tokens or 0),
+                        "created_at": r.created_at.isoformat() if r.created_at else None,
+                        "team_id": r.team_id,
+                        "feature_tag": r.feature_tag,
+                    }
+                )
+        else:
+            queries = [q.strip() for q in req.queries if q and q.strip()][:50]
+            if not queries:
+                raise HTTPException(status_code=400, detail="queries is required when source=queries")
+            for i, q in enumerate(queries):
+                rows.append(
+                    {
+                        "id": f"q{i+1}",
+                        "query": q[:220],
+                        "actual_tier": None,
+                        "actual_cost_usd": None,
+                        "input_tokens": 400,
+                        "output_tokens": 150,
+                        "created_at": None,
+                        "team_id": None,
+                        "feature_tag": None,
+                    }
+                )
+    finally:
+        session.close()
+
+    if not rows:
+        return {"message": "No routable requests found to replay.", "rows": [], "summary": None}
+
+    out = []
+    actual_total = 0.0
+    projected_total = 0.0
+    frontier_total = 0.0
+    tier_changes = 0
+    escalations = 0
+    deescalations = 0
+    projected_counts = defaultdict(int)
+    rank = {"cheap": 0, "mid": 1, "frontier": 2}
+
+    for row in rows:
+        if req.policy == "generic":
+            score = float(predict_difficulty(row["query"]))
+        else:
+            from router.support_policy import score_query
+
+            score = float(score_query(row["query"], support_mode=req.policy))
+
+        projected_tier, capped, cheap_ceil, frontier_floor = _simulate_tier(score, req.policy, req.threshold, req.max_tier)
+        projected_cost = _simulate_cost(projected_tier, row["input_tokens"], row["output_tokens"])
+        frontier_cost = _simulate_cost("frontier", row["input_tokens"], row["output_tokens"])
+        projected_total += projected_cost
+        frontier_total += frontier_cost
+        projected_counts[projected_tier] += 1
+
+        actual_cost = row["actual_cost_usd"]
+        if actual_cost is not None:
+            actual_total += actual_cost
+
+        changed = row["actual_tier"] is not None and row["actual_tier"] != projected_tier
+        if changed:
+            tier_changes += 1
+            if rank.get(projected_tier, 0) > rank.get(row["actual_tier"], 0):
+                escalations += 1
+            elif rank.get(projected_tier, 0) < rank.get(row["actual_tier"], 0):
+                deescalations += 1
+
+        out.append(
+            {
+                **row,
+                "difficulty_score": round(score, 3),
+                "projected_tier": projected_tier,
+                "projected_cost_usd": round(projected_cost, 6),
+                "frontier_cost_usd": round(frontier_cost, 6),
+                "saved_vs_frontier_usd": round(max(0, frontier_cost - projected_cost), 6),
+                "changed": changed,
+                "capped_by_max_tier": capped,
+                "cheap_ceil": cheap_ceil,
+                "frontier_floor": frontier_floor,
+            }
+        )
+
+    has_actual = any(r["actual_cost_usd"] is not None for r in rows)
+    summary = {
+        "requests": len(out),
+        "policy": req.policy,
+        "threshold": req.threshold,
+        "max_tier": req.max_tier,
+        "actual_cost_usd": round(actual_total, 6) if has_actual else None,
+        "projected_cost_usd": round(projected_total, 6),
+        "frontier_cost_usd": round(frontier_total, 6),
+        "delta_vs_actual_usd": round(projected_total - actual_total, 6) if has_actual else None,
+        "saved_vs_frontier_usd": round(max(0, frontier_total - projected_total), 6),
+        "savings_vs_frontier_pct": round((1 - projected_total / frontier_total) * 100, 1) if frontier_total > 0 else 0.0,
+        "tier_changes": tier_changes,
+        "escalations": escalations,
+        "deescalations": deescalations,
+        "projected_tier_counts": dict(projected_counts),
+    }
+    return {
+        "is_estimate": True,
+        "source": req.source,
+        "summary": summary,
+        "rows": out,
+        "note": "Replay scores the stored query text with the selected policy. It does not call any LLM, and it does not reproduce cache hits or live provider failures.",
+    }
 
 
 @router.get("/policy-analytics")
