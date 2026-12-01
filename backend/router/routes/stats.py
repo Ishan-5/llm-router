@@ -7,7 +7,7 @@ import io
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func
+from sqlalchemy import case, func
 from router.db import SessionLocal, RequestLog, ApiKey, UserSettings
 from router.auth import require_api_key, require_any_auth
 from router.budgets import budget_status, month_start
@@ -457,7 +457,6 @@ def export_chargeback(days: int = 30, auth=Depends(require_any_auth)):
                 func.sum(RequestLog.cost_usd),
                 func.sum(RequestLog.input_tokens),
                 func.sum(RequestLog.output_tokens),
-                func.sum(func.cast(RequestLog.cache_hit, Integer)) if False else None,
             )
             .filter(*base_filter)
             .group_by(RequestLog.team_id)
@@ -523,6 +522,138 @@ def export_chargeback(days: int = 30, auth=Depends(require_any_auth)):
             ["group_type", "group", "requests", "cache_hits", "cost_usd", "hypothetical_frontier_usd", "savings_usd"],
             rows,
         )
+    finally:
+        session.close()
+
+
+@router.get("/spend-insights")
+def spend_insights(window_hours: int = 24, auth=Depends(require_any_auth)):
+    """Explain spend changes: current window vs previous window, broken down by drivers."""
+    window_hours = max(1, min(int(window_hours), 168))
+    now = datetime.utcnow()
+    cur_start = now - timedelta(hours=window_hours)
+    prev_start = now - timedelta(hours=window_hours * 2)
+
+    session = SessionLocal()
+    try:
+        if auth["type"] == "api_key" and auth["record"]:
+            base_filter = [RequestLog.api_key_id == auth["record"].id]
+        else:
+            key_ids = [
+                k.id for k in session.query(ApiKey.id)
+                .filter(ApiKey.user_id == auth["user_id"], ApiKey.is_active == True)
+                .all()
+            ]
+            if not key_ids:
+                return {"window_hours": window_hours, "current": None, "previous": None, "deltas": {}, "drivers": {}}
+            base_filter = [RequestLog.api_key_id.in_(key_ids)]
+
+        def summarize(start, end):
+            row = session.query(
+                func.count(RequestLog.id),
+                func.sum(RequestLog.cost_usd),
+                func.sum(case((RequestLog.cache_hit.is_(True), 1), else_=0)),
+                func.sum(case((RequestLog.budget_capped.is_(True), 1), else_=0)),
+                func.sum(case((RequestLog.fallback_used.is_(True), 1), else_=0)),
+                func.avg(RequestLog.latency_ms),
+            ).filter(*base_filter, RequestLog.created_at >= start, RequestLog.created_at < end).first()
+            requests = int(row[0] or 0)
+            cost = float(row[1] or 0.0)
+            cache_hits = int(row[2] or 0)
+            budget_capped = int(row[3] or 0)
+            fallbacks = int(row[4] or 0)
+            avg_latency = float(row[5] or 0.0)
+            return {
+                "requests": requests,
+                "cost_usd": round(cost, 6),
+                "avg_cost_per_request_usd": round(cost / requests, 6) if requests else 0.0,
+                "cache_hits": cache_hits,
+                "cache_hit_rate_pct": round(cache_hits / requests * 100, 1) if requests else 0.0,
+                "budget_capped": budget_capped,
+                "fallbacks": fallbacks,
+                "avg_latency_ms": round(avg_latency, 1),
+            }
+
+        current = summarize(cur_start, now)
+        previous = summarize(prev_start, cur_start)
+
+        def pct_delta(cur, prev):
+            if prev == 0:
+                return None if cur == 0 else 100.0
+            return round((cur - prev) / prev * 100, 1)
+
+        deltas = {
+            "cost_pct": pct_delta(current["cost_usd"], previous["cost_usd"]),
+            "requests_pct": pct_delta(current["requests"], previous["requests"]),
+            "avg_cost_per_request_pct": pct_delta(current["avg_cost_per_request_usd"], previous["avg_cost_per_request_usd"]),
+            "cache_hit_rate_pp": round(current["cache_hit_rate_pct"] - previous["cache_hit_rate_pct"], 1),
+            "budget_capped_delta": current["budget_capped"] - previous["budget_capped"],
+        }
+
+        def group_driver(col, label, limit=6):
+            def rows_for(start, end):
+                q = session.query(
+                    col,
+                    func.count(RequestLog.id),
+                    func.sum(RequestLog.cost_usd),
+                ).filter(*base_filter, RequestLog.created_at >= start, RequestLog.created_at < end).group_by(col).all()
+                out = {}
+                for key, requests, cost in q:
+                    name = key if key not in (None, "") else "(untagged)"
+                    out[str(name)] = {"requests": int(requests or 0), "cost_usd": float(cost or 0.0)}
+                return out
+            cur = rows_for(cur_start, now)
+            prev = rows_for(prev_start, cur_start)
+            keys = set(cur) | set(prev)
+            items = []
+            for k in keys:
+                c = cur.get(k, {"requests": 0, "cost_usd": 0.0})
+                p = prev.get(k, {"requests": 0, "cost_usd": 0.0})
+                delta_cost = c["cost_usd"] - p["cost_usd"]
+                items.append({
+                    label: k,
+                    "current_requests": c["requests"],
+                    "previous_requests": p["requests"],
+                    "current_cost_usd": round(c["cost_usd"], 6),
+                    "previous_cost_usd": round(p["cost_usd"], 6),
+                    "delta_cost_usd": round(delta_cost, 6),
+                })
+            items.sort(key=lambda x: abs(x["delta_cost_usd"]), reverse=True)
+            return items[:limit]
+
+        drivers = {
+            "teams": group_driver(RequestLog.team_id, "team"),
+            "feature_tags": group_driver(RequestLog.feature_tag, "feature_tag"),
+            "tiers": group_driver(RequestLog.tier, "tier"),
+            "models": group_driver(RequestLog.model_id, "model"),
+        }
+
+        # Simple human-readable highlights
+        highlights = []
+        if deltas["cost_pct"] is not None:
+            direction = "up" if deltas["cost_pct"] > 0 else "down" if deltas["cost_pct"] < 0 else "flat"
+            highlights.append(f"Cost {direction} {abs(deltas['cost_pct'])}% vs previous {window_hours}h.")
+        if deltas["cache_hit_rate_pp"] != 0:
+            highlights.append(f"Cache hit rate {'up' if deltas['cache_hit_rate_pp'] > 0 else 'down'} {abs(deltas['cache_hit_rate_pp'])}pp.")
+        top_team = drivers["teams"][0] if drivers["teams"] else None
+        if top_team and abs(top_team["delta_cost_usd"]) >= 0.0001:
+            sign = "+" if top_team["delta_cost_usd"] > 0 else "-"
+            highlights.append(f"Largest team cost driver: {top_team['team']} ({sign}${abs(top_team['delta_cost_usd']):.4f}).")
+        top_tag = drivers["feature_tags"][0] if drivers["feature_tags"] else None
+        if top_tag and abs(top_tag["delta_cost_usd"]) >= 0.0001:
+            sign = "+" if top_tag["delta_cost_usd"] > 0 else "-"
+            highlights.append(f"Largest feature-tag driver: {top_tag['feature_tag']} ({sign}${abs(top_tag['delta_cost_usd']):.4f}).")
+
+        return {
+            "window_hours": window_hours,
+            "current_window": {"start": cur_start.isoformat(), "end": now.isoformat()},
+            "previous_window": {"start": prev_start.isoformat(), "end": cur_start.isoformat()},
+            "current": current,
+            "previous": previous,
+            "deltas": deltas,
+            "drivers": drivers,
+            "highlights": highlights,
+        }
     finally:
         session.close()
 
