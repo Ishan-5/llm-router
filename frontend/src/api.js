@@ -302,6 +302,35 @@ export async function fetchAnalytics(key) {
   return res.json()
 }
 
+export async function downloadChargebackCsv(days = 30, key) {
+  const authKey = key || API_KEY
+  const headers = {}
+  if (authKey) {
+    headers['Authorization'] = `Bearer ${authKey}`
+  } else {
+    try {
+      const { supabase } = await import('./supabase')
+      const { data: { session } } = await supabase.auth.getSession()
+      if (session?.access_token) headers['Authorization'] = `Bearer ${session.access_token}`
+    } catch {}
+  }
+  if (!headers['Authorization']) throw new Error('Sign in or configure an API key to export')
+  const res = await fetch(`${API_BASE}/export/chargeback.csv?days=${encodeURIComponent(days)}`, { headers })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Export failed')
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `routewise-chargeback-${days}d.csv`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
 // ------------------------------------------------------------------
 // Teams: the budget bucket keys belong to
 //
