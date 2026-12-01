@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchAnalytics, downloadChargebackCsv, describeRequestError } from '../api'
+import { fetchAnalytics, fetchSpendInsights, downloadChargebackCsv, describeRequestError } from '../api'
 import { useTheme } from '../useTheme'
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -153,11 +153,22 @@ function TooltipStyle({ active, payload, label }) {
   )
 }
 
+function Delta({ label, value, suffix = '%', invert = false }) {
+  if (value == null) return <div className="font-mono text-[10px] text-muted">{label}: n/a</div>
+  const good = invert ? value < 0 : value > 0
+  const bad = invert ? value > 0 : value < 0
+  const tone = good ? 'text-cool' : bad ? 'text-danger' : 'text-muted'
+  const sign = value > 0 ? '+' : ''
+  return <div className="font-mono text-[10px] text-muted">{label}: <span className={tone}>{sign}{value}{suffix}</span></div>
+}
+
 export default function CostAnalytics({ apiKey }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState(null)
+  const [insights, setInsights] = useState(null)
+  const [insightsError, setInsightsError] = useState(null)
   const { isDark } = useTheme()
 
   const palette = isDark ? DARK_PALETTE : LIGHT_PALETTE
@@ -166,6 +177,7 @@ export default function CostAnalytics({ apiKey }) {
 
   useEffect(() => {
     fetchAnalytics(apiKey).then(setData).catch((e) => setError(describeRequestError(e)))
+    fetchSpendInsights(24, apiKey).then(setInsights).catch((e) => setInsightsError(describeRequestError(e)))
   }, [apiKey])
 
   if (error) return <p className="font-mono text-xs text-danger">Failed to load analytics: {error}</p>
@@ -210,6 +222,55 @@ export default function CostAnalytics({ apiKey }) {
       </div>
 
       <BudgetBanner budget={budget} downgrades={budget_downgrades_this_month} forecast={forecast} />
+
+      <Section title="Spend Insights (24h vs previous 24h)">
+        <div className="bg-surface border border-line rounded-xl shadow-card p-4 space-y-3">
+          {insightsError && <p className="font-mono text-[10px] text-danger">Failed to load insights: {insightsError}</p>}
+          {!insights && !insightsError && <p className="font-mono text-[10px] text-muted">Loading spend insights...</p>}
+          {insights?.current && insights?.previous && (
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <Stat label="Current Spend" value={`$${insights.current.cost_usd.toFixed(4)}`} sub={`${insights.current.requests} req`} />
+                <Stat label="Previous Spend" value={`$${insights.previous.cost_usd.toFixed(4)}`} sub={`${insights.previous.requests} req`} />
+                <Stat label="Cost / Req" value={`$${insights.current.avg_cost_per_request_usd.toFixed(5)}`} sub={`prev $${insights.previous.avg_cost_per_request_usd.toFixed(5)}`} />
+                <Stat label="Cache Hit Rate" value={`${insights.current.cache_hit_rate_pct}%`} sub={`prev ${insights.previous.cache_hit_rate_pct}%`} />
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                <Delta label="Cost" value={insights.deltas?.cost_pct} invert />
+                <Delta label="Requests" value={insights.deltas?.requests_pct} />
+                <Delta label="Cost/req" value={insights.deltas?.avg_cost_per_request_pct} invert />
+                <Delta label="Cache hit rate" value={insights.deltas?.cache_hit_rate_pp} suffix="pp" />
+              </div>
+              {insights.highlights?.length > 0 && (
+                <div className="space-y-1">
+                  {insights.highlights.map((h, i) => <p key={i} className="font-mono text-[10px] text-muted">• {h}</p>)}
+                </div>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {[
+                  ['Top Team Drivers', insights.drivers?.teams || [], 'team'],
+                  ['Top Feature Drivers', insights.drivers?.feature_tags || [], 'feature_tag'],
+                ].map(([title, rows, key]) => (
+                  <div key={title} className="border border-line rounded-lg p-3">
+                    <p className="font-mono text-[10px] text-muted uppercase tracking-wide mb-2">{title}</p>
+                    <div className="space-y-1.5">
+                      {rows.length === 0 && <p className="font-mono text-[10px] text-muted">No data</p>}
+                      {rows.slice(0, 4).map((r) => (
+                        <div key={r[key]} className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                          <span className="text-primary truncate">{r[key]}</span>
+                          <span className={r.delta_cost_usd > 0 ? 'text-danger' : r.delta_cost_usd < 0 ? 'text-cool' : 'text-muted'}>
+                            {r.delta_cost_usd > 0 ? '+' : ''}${r.delta_cost_usd.toFixed(4)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </Section>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Stat label="Total Spent" value={`$${summary.total_cost.toFixed(4)}`} />
