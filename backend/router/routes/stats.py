@@ -77,13 +77,35 @@ def _team_breakdown(session, base_filter, frontier_cfg, limit=25):
 
 
 @router.get("/logs")
-def get_logs(limit: int = 50, api_key: ApiKey = Depends(require_api_key)):
+def get_logs(
+    limit: int = 50,
+    team_id: str | None = None,
+    feature_tag: str | None = None,
+    tier: str | None = None,
+    cache_hit: bool | None = None,
+    budget_capped: bool | None = None,
+    q: str | None = None,
+    api_key: ApiKey = Depends(require_api_key),
+):
     limit = max(1, min(limit, 100))
     session = SessionLocal()
     try:
+        filters = [RequestLog.api_key_id == api_key.id]
+        if team_id:
+            filters.append(RequestLog.team_id == team_id)
+        if feature_tag:
+            filters.append(RequestLog.feature_tag == feature_tag)
+        if tier:
+            filters.append(RequestLog.tier == tier)
+        if cache_hit is not None:
+            filters.append(RequestLog.cache_hit == bool(cache_hit))
+        if budget_capped is not None:
+            filters.append(RequestLog.budget_capped == bool(budget_capped))
+        if q and q.strip():
+            filters.append(RequestLog.query.ilike(f"%{q.strip()[:120]}%"))
         rows = (
             session.query(RequestLog)
-            .filter(RequestLog.api_key_id == api_key.id)
+            .filter(*filters)
             .order_by(RequestLog.created_at.desc())
             .limit(limit)
             .all()
