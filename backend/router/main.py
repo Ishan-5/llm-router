@@ -74,6 +74,46 @@ def _check_and_fire_alerts():
                 payload["message"] = f"Avg latency {avg_latency:.0f}ms exceeded threshold {rule.threshold:.0f}ms"
                 breached = avg_latency >= rule.threshold
 
+            elif rule.alert_type == "spend_spike":
+                key_ids = [k.id for k in session.query(ApiKey.id).filter(func.cast(ApiKey.user_id, String) == rule.user_id, ApiKey.is_active == True).all()]
+                if not key_ids:
+                    continue
+                last_hour = float(
+                    session.query(func.sum(RequestLog.cost_usd))
+                    .filter(RequestLog.api_key_id.in_(key_ids), RequestLog.created_at >= hour_ago)
+                    .scalar()
+                    or 0.0
+                )
+                baseline_start = now - timedelta(hours=24)
+                prev_window_start = baseline_start
+                prev_window_end = hour_ago
+                prev_spend = float(
+                    session.query(func.sum(RequestLog.cost_usd))
+                    .filter(
+                        RequestLog.api_key_id.in_(key_ids),
+                        RequestLog.created_at >= prev_window_start,
+                        RequestLog.created_at < prev_window_end,
+                    )
+                    .scalar()
+                    or 0.0
+                )
+                baseline_hours = max(1.0, (prev_window_end - prev_window_start).total_seconds() / 3600)
+                avg_hourly = prev_spend / baseline_hours
+                # Threshold is percent above baseline (e.g. 100 => 2x baseline). If baseline is
+                # near-zero, require a small absolute floor to avoid noisy fires on first dollars.
+                limit = avg_hourly * (1.0 + (float(rule.threshold) / 100.0))
+                floor = 0.01
+                trigger_limit = max(limit, floor if avg_hourly <= 0 else limit)
+                pct_above = ((last_hour - avg_hourly) / avg_hourly * 100.0) if avg_hourly > 0 else None
+                payload["current_value"] = round(last_hour, 6)
+                payload["baseline_hourly_usd"] = round(avg_hourly, 6)
+                payload["percent_above_baseline"] = round(pct_above, 1) if pct_above is not None else None
+                payload["message"] = (
+                    f"Spend spike: ${last_hour:.4f} in last hour vs ${avg_hourly:.4f}/hr baseline"
+                    + (f" ({pct_above:.0f}% above baseline, threshold {rule.threshold:.0f}%)" if pct_above is not None else f" (threshold {rule.threshold:.0f}%)")
+                )
+                breached = last_hour >= trigger_limit and (avg_hourly > 0 or last_hour >= floor)
+
             if breached:
                 try:
                     httpx.post(rule.webhook_url, json=payload, timeout=5, follow_redirects=False)
