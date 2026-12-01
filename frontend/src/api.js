@@ -272,10 +272,15 @@ export async function fetchPricing() {
   return res.json()
 }
 
-export async function fetchLogs(limit = 50, key) {
+export async function fetchLogs(limit = 50, key, filters = {}) {
   const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 50)))
   const authKey = key || API_KEY
-  const res = await fetch(`${API_BASE}/logs?limit=${safeLimit}`, {
+  const params = new URLSearchParams({ limit: String(safeLimit) })
+  for (const [k, v] of Object.entries(filters || {})) {
+    if (v === null || v === undefined || v === '') continue
+    params.set(k, String(v))
+  }
+  const res = await fetch(`${API_BASE}/logs?${params.toString()}`, {
     headers: { 'Authorization': `Bearer ${authKey}` },
   })
   if (!res.ok) throw new Error('Could not load logs')
