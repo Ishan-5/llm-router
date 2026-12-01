@@ -130,6 +130,73 @@ def get_logs(
         session.close()
 
 
+@router.get("/export/logs.csv")
+def export_logs_csv(
+    limit: int = 1000,
+    team_id: str | None = None,
+    feature_tag: str | None = None,
+    tier: str | None = None,
+    cache_hit: bool | None = None,
+    budget_capped: bool | None = None,
+    q: str | None = None,
+    api_key: ApiKey = Depends(require_api_key),
+):
+    """Export filtered request logs as CSV for audit/chargeback review."""
+    limit = max(1, min(limit, 5000))
+    session = SessionLocal()
+    try:
+        filters = [RequestLog.api_key_id == api_key.id]
+        if team_id:
+            filters.append(RequestLog.team_id == team_id)
+        if feature_tag:
+            filters.append(RequestLog.feature_tag == feature_tag)
+        if tier:
+            filters.append(RequestLog.tier == tier)
+        if cache_hit is not None:
+            filters.append(RequestLog.cache_hit == bool(cache_hit))
+        if budget_capped is not None:
+            filters.append(RequestLog.budget_capped == bool(budget_capped))
+        if q and q.strip():
+            filters.append(RequestLog.query.ilike(f"%{q.strip()[:120]}%"))
+        rows = (
+            session.query(RequestLog)
+            .filter(*filters)
+            .order_by(RequestLog.created_at.desc())
+            .limit(limit)
+            .all()
+        )
+        data = []
+        for r in rows:
+            query = r.query or ""
+            data.append({
+                "id": r.id,
+                "created_at": r.created_at.isoformat() if r.created_at else "",
+                "team_id": r.team_id or "",
+                "feature_tag": r.feature_tag or "",
+                "tier": r.tier or "",
+                "intended_tier": r.intended_tier or "",
+                "model_id": r.model_id or "",
+                "difficulty_score": r.difficulty_score if r.difficulty_score is not None else "",
+                "cost_usd": r.cost_usd if r.cost_usd is not None else "",
+                "latency_ms": r.latency_ms if r.latency_ms is not None else "",
+                "input_tokens": r.input_tokens if r.input_tokens is not None else "",
+                "output_tokens": r.output_tokens if r.output_tokens is not None else "",
+                "cache_hit": bool(r.cache_hit),
+                "fallback_used": bool(r.fallback_used),
+                "budget_capped": bool(r.budget_capped),
+                "budget_scope": r.budget_scope or "",
+                "tokens_saved_usd": r.tokens_saved_usd if r.tokens_saved_usd is not None else "",
+                "query": query[:500],
+            })
+        return _csv_response(
+            "routewise-logs.csv",
+            ["id", "created_at", "team_id", "feature_tag", "tier", "intended_tier", "model_id", "difficulty_score", "cost_usd", "latency_ms", "input_tokens", "output_tokens", "cache_hit", "fallback_used", "budget_capped", "budget_scope", "tokens_saved_usd", "query"],
+            data,
+        )
+    finally:
+        session.close()
+
+
 @router.get("/logs/{log_id}")
 def get_log_detail(log_id: int, api_key: ApiKey = Depends(require_api_key)):
     session = SessionLocal()

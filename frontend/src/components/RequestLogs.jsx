@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchLogs, fetchLogDetail, describeRequestError } from '../api'
+import { fetchLogs, fetchLogDetail, downloadLogsCsv, describeRequestError } from '../api'
 import Markdown from './Markdown'
 
 const TIER_STYLES = {
@@ -172,6 +172,7 @@ export default function RequestLogs({ apiKey, showTitle = true }) {
   const [cacheFilter, setCacheFilter] = useState('')
   const [budgetFilter, setBudgetFilter] = useState('')
   const [queryFilter, setQueryFilter] = useState('')
+  const [exporting, setExporting] = useState(false)
 
   function load() {
     setError(null)
@@ -205,6 +206,25 @@ export default function RequestLogs({ apiKey, showTitle = true }) {
             <option value={50}>50</option>
             <option value={100}>100</option>
           </select>
+          <button
+            onClick={async () => {
+              setExporting(true)
+              try {
+                const filters = {}
+                if (teamFilter.trim()) filters.team_id = teamFilter.trim()
+                if (tagFilter.trim()) filters.feature_tag = tagFilter.trim()
+                if (tierFilter) filters.tier = tierFilter
+                if (cacheFilter !== '') filters.cache_hit = cacheFilter
+                if (budgetFilter !== '') filters.budget_capped = budgetFilter
+                if (queryFilter.trim()) filters.q = queryFilter.trim()
+                await downloadLogsCsv(Math.max(limit, 1000), apiKey, filters)
+              } catch (e) { setError(describeRequestError(e)) } finally { setExporting(false) }
+            }}
+            disabled={exporting}
+            className="text-muted hover:text-primary transition-colors text-xs font-mono disabled:opacity-50"
+          >
+            {exporting ? 'exporting…' : 'export csv'}
+          </button>
           <button
             onClick={load}
             className="text-muted hover:text-primary transition-colors text-xs font-mono"

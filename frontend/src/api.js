@@ -287,6 +287,31 @@ export async function fetchLogs(limit = 50, key, filters = {}) {
   return res.json()
 }
 
+export async function downloadLogsCsv(limit = 1000, key, filters = {}) {
+  const authKey = key || API_KEY
+  const params = new URLSearchParams({ limit: String(Math.max(1, Math.min(5000, Math.floor(Number(limit) || 1000)))) })
+  for (const [k, v] of Object.entries(filters || {})) {
+    if (v === null || v === undefined || v === '') continue
+    params.set(k, String(v))
+  }
+  const headers = authKey ? { 'Authorization': `Bearer ${authKey}` } : {}
+  if (!headers['Authorization']) throw new Error('Configure an API key to export logs')
+  const res = await fetch(`${API_BASE}/export/logs.csv?${params.toString()}`, { headers })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Export failed')
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'routewise-logs.csv'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
 export async function fetchLogDetail(logId, key) {
   const safeId = Math.floor(Number(logId))
   if (!Number.isFinite(safeId) || safeId <= 0) throw new Error('Invalid log ID')
