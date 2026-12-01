@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchAnalytics, describeRequestError } from '../api'
+import { fetchAnalytics, downloadChargebackCsv, describeRequestError } from '../api'
 import { useTheme } from '../useTheme'
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -156,6 +156,8 @@ function TooltipStyle({ active, payload, label }) {
 export default function CostAnalytics({ apiKey }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState(null)
   const { isDark } = useTheme()
 
   const palette = isDark ? DARK_PALETTE : LIGHT_PALETTE
@@ -176,8 +178,37 @@ export default function CostAnalytics({ apiKey }) {
     .map(([name, value]) => ({ name: name.split('/').pop(), fullName: name, cost: Math.round(value * 10000) / 10000 }))
     .sort((a, b) => b.cost - a.cost)
 
+  async function handleExport() {
+    setExporting(true)
+    setExportError(null)
+    try {
+      await downloadChargebackCsv(30, apiKey)
+    } catch (e) {
+      setExportError(describeRequestError(e))
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <p className="font-mono text-[10px] text-muted uppercase tracking-wide">FinOps export</p>
+          <p className="font-mono text-[11px] text-muted">Download a 30-day chargeback CSV by team, feature tag, and key.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          {exportError && <span className="font-mono text-[10px] text-danger">{exportError}</span>}
+          <button
+            onClick={handleExport}
+            disabled={exporting}
+            className="font-mono text-[10px] px-3 py-1.5 rounded border border-line text-primary hover:border-signal/50 hover:text-signal transition disabled:opacity-50"
+          >
+            {exporting ? 'Exporting…' : 'Export chargeback CSV'}
+          </button>
+        </div>
+      </div>
+
       <BudgetBanner budget={budget} downgrades={budget_downgrades_this_month} forecast={forecast} />
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
