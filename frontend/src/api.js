@@ -468,6 +468,31 @@ export async function fetchPolicyAnalytics() {
   return res.json()
 }
 
+export async function simulateRouting(payload, key) {
+  const headers = { 'Content-Type': 'application/json' }
+  if (key) {
+    headers['Authorization'] = `Bearer ${key}`
+  } else {
+    try {
+      const { supabase } = await import('./supabase')
+      const { data: { session } } = await supabase.auth.getSession()
+      if (session?.access_token) headers['Authorization'] = `Bearer ${session.access_token}`
+    } catch {}
+    if (!headers['Authorization'] && API_KEY) headers['Authorization'] = `Bearer ${API_KEY}`
+  }
+  if (!headers['Authorization']) throw new Error('Sign in or configure an API key to run a simulation')
+  const res = await fetch(`${API_BASE}/simulate`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Simulation failed')
+  }
+  return res.json()
+}
+
 export async function evaluateQueries(queries) {
   const res = await fetch(`${API_BASE}/evaluate`, {
     method: 'POST',
