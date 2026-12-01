@@ -16,7 +16,7 @@ const SCOPE_LABELS = {
 // and whether the router has already started choosing cheaper models because
 // there is none. The cap never rejects traffic, so the banner has to say what
 // actually happens instead.
-function BudgetBanner({ budget, downgrades }) {
+function BudgetBanner({ budget, downgrades, forecast }) {
   if (!budget || budget.state === 'unlimited') return null
 
   const exhausted = budget.state === 'exhausted'
@@ -30,6 +30,10 @@ function BudgetBanner({ budget, downgrades }) {
   const scope = SCOPE_LABELS[budget.scope] || 'Spend budget'
   const percent = budget.percent_used ?? 0
   const period = budget.period === 'day' ? 'day' : 'month'
+  const burn = forecast?.daily_burn_usd ?? 0
+  const projected = forecast?.projected_month_end_usd
+  const runway = forecast?.runway_days
+  const willExceed = Boolean(forecast?.will_exceed_budget)
 
   return (
     <div className={`border rounded-xl px-4 py-4 ${tone.wrap}`}>
@@ -75,8 +79,31 @@ function BudgetBanner({ budget, downgrades }) {
         )}
       </p>
 
+      {forecast && (
+        <div className="mt-3 pt-3 border-t border-line/60 grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div>
+            <p className="font-mono text-[9px] text-muted uppercase tracking-wide">Burn / day</p>
+            <p className="font-mono text-xs text-primary">${Number(burn).toFixed(4)}</p>
+          </div>
+          <div>
+            <p className="font-mono text-[9px] text-muted uppercase tracking-wide">Projected month end</p>
+            <p className={`font-mono text-xs ${willExceed ? 'text-danger' : 'text-primary'}`}>${Number(projected || 0).toFixed(2)}</p>
+          </div>
+          <div>
+            <p className="font-mono text-[9px] text-muted uppercase tracking-wide">Runway</p>
+            <p className={`font-mono text-xs ${runway != null && runway < 7 ? 'text-signal' : 'text-primary'}`}>
+              {runway == null ? '—' : exhausted ? '0 days' : `${runway} days`}
+            </p>
+          </div>
+          <div>
+            <p className="font-mono text-[9px] text-muted uppercase tracking-wide">Forecast</p>
+            <p className={`font-mono text-xs ${willExceed ? 'text-danger' : 'text-cool'}`}>{willExceed ? 'over cap' : 'on track'}</p>
+          </div>
+        </div>
+      )}
+
       {downgrades > 0 && (
-        <p className={`font-mono text-[10px] mt-1.5 ${tone.text}`}>
+        <p className={`font-mono text-[10px] mt-2 ${tone.text}`}>
           {downgrades.toLocaleString()} request{downgrades === 1 ? '' : 's'} downgraded to cheap this month.
         </p>
       )}
@@ -142,7 +169,7 @@ export default function CostAnalytics({ apiKey }) {
   if (error) return <p className="font-mono text-xs text-danger">Failed to load analytics: {error}</p>
   if (!data) return <div className="space-y-3">{[1,2,3].map(i => <div key={i} className="h-20 bg-line rounded-xl animate-pulse" />)}</div>
 
-  const { summary, tier_costs, model_costs, daily, latency_by_tier, top_expensive, teams = [], team_count = 0, budget, budget_downgrades_this_month = 0 } = data
+  const { summary, tier_costs, model_costs, daily, latency_by_tier, top_expensive, teams = [], team_count = 0, budget, budget_downgrades_this_month = 0, forecast } = data
 
   const tierPieData = Object.entries(tier_costs).map(([name, value]) => ({ name, value: Math.round(value * 10000) / 10000 }))
   const modelBarData = Object.entries(model_costs)
@@ -151,7 +178,7 @@ export default function CostAnalytics({ apiKey }) {
 
   return (
     <div className="space-y-6">
-      <BudgetBanner budget={budget} downgrades={budget_downgrades_this_month} />
+      <BudgetBanner budget={budget} downgrades={budget_downgrades_this_month} forecast={forecast} />
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Stat label="Total Spent" value={`$${summary.total_cost.toFixed(4)}`} />
