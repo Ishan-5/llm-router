@@ -4,6 +4,23 @@ import { routeQuery, routeQueryStream, getSharedThreshold, setSharedThreshold, d
 import { API_BASE, API_KEY } from '../config'
 import ThresholdSlider from './ThresholdSlider'
 
+const COMPARE_MODES = [
+  { id: 'tiers', label: 'Compare tiers' },
+  { id: 'policies', label: 'Compare policies' },
+]
+
+const TIER_COMPARE = [
+  { id: 'cheap', label: 'Cheap', color: 'cool' },
+  { id: 'mid', label: 'Mid', color: 'signal' },
+  { id: 'frontier', label: 'Frontier', color: 'danger' },
+]
+
+const POLICY_COMPARE = [
+  { id: 'generic', label: 'emma', sub: 'generic' },
+  { id: '3tier', label: 'lisa', sub: '3tier support' },
+  { id: '2tier', label: 'kate', sub: '2tier support' },
+]
+
 const MAX_HISTORY = 15
 
 const SNIPPET_LANGS = ['curl', 'Python', 'JavaScript']
@@ -174,6 +191,10 @@ export default function ApiPlayground({ apiKey = null }) {
   const [activeSnippetQuery, setActiveSnippetQuery] = useState('')
   const [showMcp, setShowMcp] = useState(false)
   const [mcpCopied, setMcpCopied] = useState(false)
+  const [compareMode, setCompareMode] = useState('tiers')
+  const [compareRunning, setCompareRunning] = useState(false)
+  const [compareResults, setCompareResults] = useState(null)
+  const [compareError, setCompareError] = useState(null)
   const textareaRef = useRef(null)
   const responseEndRef = useRef(null)
   const abortRef = useRef(null)
@@ -289,6 +310,34 @@ export default function ApiPlayground({ apiKey = null }) {
     setLoading(false)
   }
 
+  async function runCompare() {
+    const trimmed = query.trim()
+    if (!trimmed || compareRunning) return
+    setCompareRunning(true)
+    setCompareError(null)
+    setCompareResults(null)
+    setActiveSnippetQuery(trimmed)
+    const configs = compareMode === 'tiers' ? TIER_COMPARE : POLICY_COMPARE
+    try {
+      const results = await Promise.all(configs.map(async (cfg) => {
+        const started = Date.now()
+        try {
+          const data = compareMode === 'tiers'
+            ? await routeQuery(trimmed, cfg.id, bypassCache, undefined, threshold, null, null, authKey)
+            : await routeQuery(trimmed, null, bypassCache, undefined, threshold, null, cfg.id, authKey)
+          return { ...cfg, ok: true, data, elapsed: Date.now() - started }
+        } catch (e) {
+          return { ...cfg, ok: false, error: describeRequestError(e), elapsed: Date.now() - started }
+        }
+      }))
+      setCompareResults({ mode: compareMode, query: trimmed, results })
+    } catch (e) {
+      setCompareError(describeRequestError(e))
+    } finally {
+      setCompareRunning(false)
+    }
+  }
+
   const fullStreamText = streamChunks.join('')
 
   return (
@@ -363,8 +412,17 @@ export default function ApiPlayground({ apiKey = null }) {
                 </button>
               )}
               <button
+                type="button"
+                onClick={runCompare}
+                disabled={compareRunning || loading || !query.trim()}
+                className="h-8 px-3 flex items-center gap-1.5 rounded-lg border border-line text-muted text-xs font-semibold disabled:opacity-30 disabled:cursor-not-allowed hover:text-primary hover:border-signal/40 transition"
+                title="Run the same prompt across tiers or policies"
+              >
+                {compareRunning ? 'Comparing…' : 'Compare'}
+              </button>
+              <button
                 type="submit"
-                disabled={loading || !query.trim()}
+                disabled={loading || compareRunning || !query.trim()}
                 className="h-8 px-4 flex items-center gap-1.5 rounded-lg bg-signal text-white text-xs font-semibold disabled:opacity-30 disabled:cursor-not-allowed hover:brightness-110 transition"
               >
                 {loading ? (
@@ -395,6 +453,79 @@ export default function ApiPlayground({ apiKey = null }) {
           <p className="font-mono text-xs text-danger">{error}</p>
         </div>
       )}
+
+      {/* Compare */}
+      <div className="bg-panel border border-line rounded-xl shadow-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-signal">Side-by-side compare</p>
+            <p className="text-xs text-muted mt-0.5">Run the same prompt and compare answer, cost, latency, and routing decision.</p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {COMPARE_MODES.map((m) => (
+              <button
+                key={m.id}
+                onClick={() => setCompareMode(m.id)}
+                className={`font-mono text-[10px] px-2.5 py-1.5 rounded-lg border transition ${compareMode === m.id ? 'border-signal text-signal bg-signal/10' : 'border-line text-muted hover:text-primary'}`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {compareError && <p className="font-mono text-[10px] text-danger">{compareError}</p>}
+
+        {compareResults && (
+          <div className={`grid gap-3 ${compareResults.results.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}>
+            {compareResults.results.map((r) => (
+              <div key={r.id} className="rounded-xl border border-line bg-base/60 overflow-hidden">
+                <div className="px-3 py-2.5 border-b border-line/70 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-display text-sm font-semibold text-primary">{r.label}</p>
+                    {r.sub && <p className="font-mono text-[9px] text-muted">{r.sub}</p>}
+                  </div>
+                  {r.ok ? (
+                    <span className={`font-mono text-[9px] px-2 py-0.5 rounded-full border ${
+                      r.data?.routed_to === 'frontier' ? 'text-danger border-danger/30 bg-danger/10'
+                      : r.data?.routed_to === 'mid' ? 'text-signal border-signal/30 bg-signal/10'
+                      : 'text-cool border-cool/30 bg-cool/10'
+                    }`}>
+                      {r.data?.routed_to}
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[9px] px-2 py-0.5 rounded-full border text-danger border-danger/30 bg-danger/10">error</span>
+                  )}
+                </div>
+                <div className="px-3 py-3 space-y-2">
+                  {r.ok ? (
+                    <>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-muted">
+                        <span>${Number(r.data?.cost_usd || 0).toFixed(4)}</span>
+                        <span>{Number(r.data?.latency_ms || r.elapsed).toFixed(0)}ms</span>
+                        {r.data?.difficulty_score != null && <span>score {Number(r.data.difficulty_score).toFixed(2)}</span>}
+                        {r.data?.cache_hit && <span className="text-cool">cache hit</span>}
+                      </div>
+                      {r.data?.route_reason && <p className="font-mono text-[9px] text-muted leading-relaxed line-clamp-2">{r.data.route_reason}</p>}
+                      <div className="bg-surface border border-line rounded-lg px-3 py-2 max-h-56 overflow-y-auto">
+                        <div className="prose prose-sm dark:prose-invert max-w-none text-xs leading-relaxed prose-p:my-1 prose-pre:bg-base prose-code:font-mono prose-code:text-[10px]">
+                          <Markdown>{r.data?.response || ''}</Markdown>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="font-mono text-[10px] text-danger leading-relaxed">{r.error}</p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!compareResults && !compareRunning && (
+          <p className="font-mono text-[10px] text-muted">Tip: use <span className="text-primary">Compare tiers</span> to force cheap/mid/frontier. Use <span className="text-primary">Compare policies</span> to see emma/lisa/kate route the same prompt.</p>
+        )}
+      </div>
 
       {/* Streaming response */}
       {streaming && streamChunks.length > 0 && (
