@@ -166,13 +166,29 @@ export default function RequestLogs({ apiKey, showTitle = true }) {
   const [error, setError] = useState(null)
   const [expandedId, setExpandedId] = useState(null)
   const [limit, setLimit] = useState(30)
+  const [teamFilter, setTeamFilter] = useState('')
+  const [tagFilter, setTagFilter] = useState('')
+  const [tierFilter, setTierFilter] = useState('')
+  const [cacheFilter, setCacheFilter] = useState('')
+  const [budgetFilter, setBudgetFilter] = useState('')
+  const [queryFilter, setQueryFilter] = useState('')
 
   function load() {
     setError(null)
-    fetchLogs(limit, apiKey).then(setLogs).catch((e) => setError(describeRequestError(e)))
+    const filters = {}
+    if (teamFilter.trim()) filters.team_id = teamFilter.trim()
+    if (tagFilter.trim()) filters.feature_tag = tagFilter.trim()
+    if (tierFilter) filters.tier = tierFilter
+    if (cacheFilter !== '') filters.cache_hit = cacheFilter
+    if (budgetFilter !== '') filters.budget_capped = budgetFilter
+    if (queryFilter.trim()) filters.q = queryFilter.trim()
+    fetchLogs(limit, apiKey, filters).then(setLogs).catch((e) => setError(describeRequestError(e)))
   }
 
-  useEffect(load, [limit, apiKey])
+  useEffect(load, [limit, apiKey, teamFilter, tagFilter, tierFilter, cacheFilter, budgetFilter, queryFilter])
+
+  const teamOptions = Array.from(new Set(logs.map((l) => l.team_id).filter(Boolean))).slice(0, 20)
+  const tagOptions = Array.from(new Set(logs.map((l) => l.feature_tag).filter(Boolean))).slice(0, 20)
 
   return (
     <div className="space-y-4">
@@ -196,6 +212,17 @@ export default function RequestLogs({ apiKey, showTitle = true }) {
             ↻ refresh
           </button>
         </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
+        <input value={queryFilter} onChange={(e) => setQueryFilter(e.target.value)} placeholder="Search query" className="bg-surface border border-line rounded px-2 py-1.5 text-xs font-mono text-primary placeholder:text-muted" />
+        <input list="rw-team-options" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)} placeholder="Team" className="bg-surface border border-line rounded px-2 py-1.5 text-xs font-mono text-primary placeholder:text-muted" />
+        <input list="rw-tag-options" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} placeholder="Feature tag" className="bg-surface border border-line rounded px-2 py-1.5 text-xs font-mono text-primary placeholder:text-muted" />
+        <select value={tierFilter} onChange={(e) => setTierFilter(e.target.value)} className="bg-surface border border-line rounded px-2 py-1.5 text-xs font-mono text-primary"><option value="">All tiers</option><option value="cheap">cheap</option><option value="mid">mid</option><option value="frontier">frontier</option><option value="web">web</option></select>
+        <select value={cacheFilter} onChange={(e) => setCacheFilter(e.target.value)} className="bg-surface border border-line rounded px-2 py-1.5 text-xs font-mono text-primary"><option value="">Cache: any</option><option value="true">cache hit</option><option value="false">cache miss</option></select>
+        <select value={budgetFilter} onChange={(e) => setBudgetFilter(e.target.value)} className="bg-surface border border-line rounded px-2 py-1.5 text-xs font-mono text-primary"><option value="">Budget: any</option><option value="true">capped</option><option value="false">not capped</option></select>
+        <datalist id="rw-team-options">{teamOptions.map((t) => <option key={t} value={t} />)}</datalist>
+        <datalist id="rw-tag-options">{tagOptions.map((t) => <option key={t} value={t} />)}</datalist>
       </div>
 
       {error && (
