@@ -644,6 +644,20 @@ def spend_insights(window_hours: int = 24, auth=Depends(require_any_auth)):
             sign = "+" if top_tag["delta_cost_usd"] > 0 else "-"
             highlights.append(f"Largest feature-tag driver: {top_tag['feature_tag']} ({sign}${abs(top_tag['delta_cost_usd']):.4f}).")
 
+        recommendations = []
+        if current["cache_hit_rate_pct"] < previous["cache_hit_rate_pct"] - 5 and current["cost_usd"] > previous["cost_usd"]:
+            recommendations.append("Cache hit rate dropped while spend rose. Check repeated prompts, cache bypass flags, or new uncacheable traffic.")
+        if current["budget_capped"] > previous["budget_capped"]:
+            recommendations.append("More requests hit budget caps. Review team/key budgets or expected spend growth before users see more cheap-tier downgrades.")
+        for team in drivers["teams"][:2]:
+            if team["delta_cost_usd"] > 0.01:
+                recommendations.append(f"Review team '{team['team']}' spend (+${team['delta_cost_usd']:.4f}); set/adjust team budget or inspect its top features.")
+        for tag in drivers["feature_tags"][:2]:
+            if tag["delta_cost_usd"] > 0.01:
+                recommendations.append(f"Feature '{tag['feature_tag']}' spend increased (+${tag['delta_cost_usd']:.4f}); consider prompt caching, cheaper default tier, or cap.")
+        if not recommendations:
+            recommendations.append("No major spend anomaly detected. Keep monitoring cache hit rate and top team/tag drivers.")
+
         return {
             "window_hours": window_hours,
             "current_window": {"start": cur_start.isoformat(), "end": now.isoformat()},
@@ -653,6 +667,7 @@ def spend_insights(window_hours: int = 24, auth=Depends(require_any_auth)):
             "deltas": deltas,
             "drivers": drivers,
             "highlights": highlights,
+            "recommendations": recommendations[:5],
         }
     finally:
         session.close()

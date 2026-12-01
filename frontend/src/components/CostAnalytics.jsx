@@ -246,6 +246,12 @@ export default function CostAnalytics({ apiKey }) {
                   {insights.highlights.map((h, i) => <p key={i} className="font-mono text-[10px] text-muted">• {h}</p>)}
                 </div>
               )}
+              {insights.recommendations?.length > 0 && (
+                <div className="border border-signal/30 bg-signal/5 rounded-lg p-3 space-y-1">
+                  <p className="font-mono text-[10px] text-signal uppercase tracking-wide">Recommended actions</p>
+                  {insights.recommendations.map((r, i) => <p key={i} className="font-mono text-[10px] text-primary">- {r}</p>)}
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {[
                   ['Top Team Drivers', insights.drivers?.teams || [], 'team'],
