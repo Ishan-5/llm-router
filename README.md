@@ -1407,7 +1407,7 @@ llm-router/
 │
 ├── frontend/
 │   ├── src/
-│   │   ├── components/           # 42 components — RoutingDiagram, QueryForm, Markdown,
+│   │   ├── components/           # 50 components — RoutingDiagram, QueryForm, Markdown,
 │   │   │                         #   ResponseCard, DashboardPage, MetricsDashboard, ...
 │   │   ├── api.js                # REST + SSE streaming client (routeQueryStream)
 │   │   ├── App.jsx
@@ -1429,7 +1429,7 @@ llm-router/
 │
 ├── cli/
 │   ├── src/                      # routewise npm CLI: ask, stream, chat, stats, byom, doctor, login
-│   ├── test/                     # node:test suite (57 cases)
+│   ├── test/                     # node:test suite (67 tests)
 │   └── package.json
 │
 ├── sdk/
