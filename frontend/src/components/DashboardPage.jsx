@@ -733,8 +733,9 @@ function AlertsTab() {
   const [error, setError] = useState(null)
   const [success, setSuccess] = useState(null)
   const [confirmingAlert, setConfirmingAlert] = useState(null)
+  const [history, setHistory] = useState([])
 
-  useEffect(() => { loadAlerts() }, [])
+  useEffect(() => { loadAlerts(); loadHistory() }, [])
 
   async function loadAlerts() {
     setLoading(true)
@@ -747,6 +748,17 @@ function AlertsTab() {
       setError(describeRequestError(e))
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function loadHistory() {
+    try {
+      const headers = await authHeaders()
+      const res = await fetch(`${API_BASE}/alerts/history?limit=20`, { headers })
+      if (!res.ok) return
+      setHistory(await res.json())
+    } catch {
+      // The feed is supplementary; a failure here must not hide the rules.
     }
   }
 
@@ -889,6 +901,36 @@ function AlertsTab() {
               </div>
             )
           })
+        )}
+      </div>
+
+      <div className="mt-10">
+        <p className="font-mono text-[10px] text-muted uppercase tracking-wide mb-3">Recent alert activity</p>
+        {history.length === 0 ? (
+          <p className="font-mono text-xs text-muted py-4">No alerts have fired yet.</p>
+        ) : (
+          <div className="space-y-2">
+            {history.map((h) => {
+              const type = ALERT_TYPES.find((t) => t.value === h.alert_type)
+              return (
+                <div key={h.id} className="bg-surface border border-line rounded-xl shadow-card px-4 py-3">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded-md border ${h.delivered ? 'text-cool border-cool/30 bg-cool/10' : 'text-danger border-danger/30 bg-danger/10'}`}>
+                      {h.delivered ? 'delivered' : 'failed'}
+                    </span>
+                    <span className="font-mono text-[10px] text-muted">{type?.label || h.alert_type}</span>
+                    <span className="font-mono text-[10px] text-muted ml-auto">
+                      {h.fired_at ? new Date(h.fired_at).toLocaleString() : ''}
+                    </span>
+                  </div>
+                  <p className="font-body text-xs text-primary mt-1">{h.message || 'Alert fired'}</p>
+                  {!h.delivered && h.error && (
+                    <p className="font-mono text-[10px] text-danger mt-1">{h.error}</p>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         )}
       </div>
     </div>
