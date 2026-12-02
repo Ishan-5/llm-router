@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import httpx
 import ipaddress
@@ -10,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, String
-from router.db import SessionLocal, RequestLog, ApiKey, AlertRule, Team
+from router.db import SessionLocal, RequestLog, ApiKey, AlertRule, AlertEvent, Team
 from router.budgets import key_spend, month_start, team_spend
 from router.config import ALLOWED_ORIGINS, METRICS_BASIC_PASSWORD, METRICS_BASIC_USER
 from router.openai_compat import router as openai_compat_router
@@ -202,13 +203,39 @@ def _check_and_fire_alerts():
                 )
 
             if breached:
+                delivered = False
+                status_code = None
+                error = None
                 try:
-                    httpx.post(rule.webhook_url, json=payload, timeout=5, follow_redirects=False)
-                    rule.last_fired_at = now
-                    session.commit()
-                    log.info("Alert fired: %s for user %s", rule.alert_type, rule.user_id)
+                    resp = httpx.post(rule.webhook_url, json=payload, timeout=5, follow_redirects=False)
+                    status_code = resp.status_code if isinstance(resp.status_code, int) else None
+                    delivered = bool(resp.is_success) if status_code is not None else False
+                    if not delivered:
+                        error = f"webhook returned HTTP {status_code}" if status_code is not None else "webhook returned no status"
+                        log.warning("Webhook rejected alert for rule %s: %s", rule.id, error)
+                    else:
+                        rule.last_fired_at = now
+                        log.info("Alert fired: %s for user %s", rule.alert_type, rule.user_id)
                 except Exception as e:
+                    error = str(e)
                     log.warning("Webhook delivery failed for rule %s: %s", rule.id, e)
+                # Record the attempt whether or not delivery succeeded. A failed
+                # webhook is exactly the thing a user needs to see in the feed,
+                # and last_fired_at alone would hide it.
+                session.add(AlertEvent(
+                    rule_id=rule.id,
+                    user_id=rule.user_id,
+                    alert_type=rule.alert_type,
+                    threshold=float(rule.threshold),
+                    webhook_url=rule.webhook_url,
+                    message=payload.get("message"),
+                    payload=json.dumps(payload, default=str),
+                    delivered=delivered,
+                    status_code=status_code,
+                    error=error,
+                    fired_at=now,
+                ))
+                session.commit()
     except Exception as e:
         log.warning("Alert checker error: %s", e)
     finally:
