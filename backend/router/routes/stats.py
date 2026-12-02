@@ -7,7 +7,7 @@ import io
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, func
+from sqlalchemy import and_, case, func
 from router.db import SessionLocal, RequestLog, ApiKey, UserSettings
 from router.auth import require_api_key, require_any_auth
 from router.budgets import budget_status, month_start
@@ -76,6 +76,22 @@ def _team_breakdown(session, base_filter, frontier_cfg, limit=25):
 
 
 
+def _auth_base_filter(auth, session):
+    """Turn a require_any_auth identity into request-log filters.
+
+    Returns None when the identity owns no keys, so callers can answer with an
+    empty result instead of an unbounded query.
+    """
+    if auth["type"] == "api_key" and auth["record"]:
+        return [RequestLog.api_key_id == auth["record"].id]
+    key_ids = [
+        k.id for k in session.query(ApiKey.id)
+        .filter(ApiKey.user_id == auth["user_id"], ApiKey.is_active == True)
+        .all()
+    ]
+    return [RequestLog.api_key_id.in_(key_ids)] if key_ids else None
+
+
 @router.get("/logs")
 def get_logs(
     limit: int = 50,
@@ -123,6 +139,8 @@ def get_logs(
                 "budget_capped": bool(r.budget_capped), "budget_scope": r.budget_scope,
                 "route_reason": r.route_reason,
                 "llm_difficulty_score": r.llm_difficulty_score, "llm_predicted_tier": r.llm_predicted_tier,
+                "feedback": r.feedback, "feedback_reason": r.feedback_reason,
+                "expected_tier": r.expected_tier,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
             }
             for r in rows
@@ -217,7 +235,75 @@ def get_log_detail(log_id: int, api_key: ApiKey = Depends(require_api_key)):
             "budget_capped": bool(r.budget_capped), "budget_scope": r.budget_scope,
             "route_reason": r.route_reason,
             "llm_difficulty_score": r.llm_difficulty_score, "llm_predicted_tier": r.llm_predicted_tier,
+            "feedback": r.feedback, "feedback_reason": r.feedback_reason,
+            "expected_tier": r.expected_tier,
             "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+    finally:
+        session.close()
+
+
+@router.get("/labeling/queue")
+def labeling_queue(limit: int = 25, api_key: ApiKey = Depends(require_api_key)):
+    """Requests worth reviewing, with the human tier correction next to them.
+
+    Down-voted and unlabeled requests float to the top so the queue is a
+    to-do list rather than another reverse-chronological log dump.
+    """
+    limit = max(1, min(limit, 100))
+    session = SessionLocal()
+    try:
+        base = RequestLog.api_key_id == api_key.id
+        total, labeled, agree = session.query(
+            func.count(RequestLog.id),
+            func.sum(case((RequestLog.expected_tier.isnot(None), 1), else_=0)),
+            func.sum(case(
+                (and_(RequestLog.expected_tier.isnot(None), RequestLog.expected_tier == RequestLog.tier), 1),
+                else_=0,
+            )),
+        ).filter(base).first()
+        total = int(total or 0)
+        labeled = int(labeled or 0)
+        agree = int(agree or 0)
+
+        rows = (
+            session.query(RequestLog)
+            .filter(base)
+            .order_by(
+                case((RequestLog.feedback == "down", 0), else_=1),
+                case((RequestLog.expected_tier.is_(None), 0), else_=1),
+                RequestLog.created_at.desc(),
+            )
+            .limit(limit)
+            .all()
+        )
+        items = [
+            {
+                "id": r.id,
+                "query": r.query,
+                "tier": r.tier,
+                "intended_tier": r.intended_tier,
+                "difficulty_score": r.difficulty_score,
+                "cost_usd": r.cost_usd,
+                "model_id": r.model_id,
+                "feature_tag": r.feature_tag,
+                "feedback": r.feedback,
+                "feedback_reason": r.feedback_reason,
+                "expected_tier": r.expected_tier,
+                "route_reason": r.route_reason,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
+        return {
+            "stats": {
+                "requests_total": total,
+                "labeled": labeled,
+                "agrees": agree,
+                "agreement_pct": round(agree / labeled * 100, 1) if labeled else None,
+                "unlabeled": max(0, total - labeled),
+            },
+            "items": items,
         }
     finally:
         session.close()
@@ -738,6 +824,194 @@ def spend_insights(window_hours: int = 24, auth=Depends(require_any_auth)):
             "drivers": drivers,
             "highlights": highlights,
             "recommendations": recommendations[:5],
+        }
+    finally:
+        session.close()
+
+
+@router.get("/analytics/tags")
+def analytics_tags(days: int = 30, auth=Depends(require_any_auth)):
+    """Spend and routing mix grouped by feature tag.
+
+    Tags already flow through every request; this is the view that makes them
+    actionable: which feature burns budget, how much caching it gets, and how it
+    would compare against an always-frontier bill.
+    """
+    days = max(1, min(days, 365))
+    since = datetime.utcnow() - timedelta(days=days)
+    frontier_cfg = MODEL_CONFIG["frontier"]
+    session = SessionLocal()
+    try:
+        filters = _auth_base_filter(auth, session)
+        if filters is None:
+            return {"window_days": days, "total_requests": 0, "tag_count": 0, "tags": []}
+        filters = [*filters, RequestLog.created_at >= since]
+
+        rows = (
+            session.query(
+                RequestLog.feature_tag,
+                func.count(RequestLog.id),
+                func.sum(RequestLog.cost_usd),
+                func.sum(func.coalesce(RequestLog.input_tokens, 0)),
+                func.sum(func.coalesce(RequestLog.output_tokens, 0)),
+                func.sum(case((RequestLog.cache_hit.is_(True), 1), else_=0)),
+                func.avg(RequestLog.latency_ms),
+            )
+            .filter(*filters)
+            .group_by(RequestLog.feature_tag)
+            .all()
+        )
+        tier_rows = (
+            session.query(RequestLog.feature_tag, RequestLog.tier, func.count(RequestLog.id))
+            .filter(*filters)
+            .group_by(RequestLog.feature_tag, RequestLog.tier)
+            .all()
+        )
+        tier_mix = defaultdict(dict)
+        for tag, tier, count in tier_rows:
+            tier_mix[tag][tier or "unknown"] = int(count or 0)
+
+        tags = []
+        for tag, requests, cost, in_tok, out_tok, cache_hits, avg_latency in rows:
+            requests = int(requests or 0)
+            cost = float(cost or 0.0)
+            cache_hits = int(cache_hits or 0)
+            hypothetical = (
+                float(in_tok or 0) / 1_000_000 * frontier_cfg["price_per_m_input"]
+                + float(out_tok or 0) / 1_000_000 * frontier_cfg["price_per_m_output"]
+            )
+            tags.append({
+                "tag": tag or "(untagged)",
+                "requests": requests,
+                "cost_usd": round(cost, 6),
+                "hypothetical_frontier_usd": round(hypothetical, 6),
+                "savings_usd": round(max(0.0, hypothetical - cost), 6),
+                "savings_pct": round((1 - cost / hypothetical) * 100, 1) if hypothetical > 0 else 0.0,
+                "cache_hits": cache_hits,
+                "cache_hit_rate_pct": round(cache_hits / requests * 100, 1) if requests else 0.0,
+                "avg_latency_ms": round(float(avg_latency or 0.0), 1),
+                "tier_mix": tier_mix.get(tag, {}),
+            })
+        tags.sort(key=lambda t: t["cost_usd"], reverse=True)
+        return {
+            "window_days": days,
+            "total_requests": sum(t["requests"] for t in tags),
+            "tag_count": len(tags),
+            "tags": tags[:50],
+        }
+    finally:
+        session.close()
+
+
+@router.get("/report/savings")
+def savings_report(days: int = 30, auth=Depends(require_any_auth)):
+    """A shareable snapshot of what routing saved over a window."""
+    days = max(1, min(days, 365))
+    now = datetime.utcnow()
+    since = now - timedelta(days=days)
+    frontier_cfg = MODEL_CONFIG["frontier"]
+    session = SessionLocal()
+    try:
+        filters = _auth_base_filter(auth, session)
+        if filters is None:
+            filters = [RequestLog.id == -1]
+        filters = [*filters, RequestLog.created_at >= since]
+
+        row = session.query(
+            func.count(RequestLog.id),
+            func.sum(RequestLog.cost_usd),
+            func.sum(func.coalesce(RequestLog.input_tokens, 0)),
+            func.sum(func.coalesce(RequestLog.output_tokens, 0)),
+            func.sum(case((RequestLog.cache_hit.is_(True), 1), else_=0)),
+            func.sum(RequestLog.tokens_saved_usd),
+            func.sum(case((RequestLog.fallback_used.is_(True), 1), else_=0)),
+            func.sum(case((RequestLog.budget_capped.is_(True), 1), else_=0)),
+            func.avg(RequestLog.latency_ms),
+        ).filter(*filters).first()
+
+        requests = int(row[0] or 0)
+        cost = float(row[1] or 0.0)
+        in_tok = float(row[2] or 0.0)
+        out_tok = float(row[3] or 0.0)
+        cache_hits = int(row[4] or 0)
+        cache_savings = float(row[5] or 0.0)
+        fallbacks = int(row[6] or 0)
+        budget_capped = int(row[7] or 0)
+        avg_latency = float(row[8] or 0.0)
+        hypothetical = (
+            in_tok / 1_000_000 * frontier_cfg["price_per_m_input"]
+            + out_tok / 1_000_000 * frontier_cfg["price_per_m_output"]
+        )
+        savings = max(0.0, hypothetical - cost)
+
+        def grouped(col, label):
+            out = []
+            for key, count, total in (
+                session.query(col, func.count(RequestLog.id), func.sum(RequestLog.cost_usd))
+                .filter(*filters)
+                .group_by(col)
+                .all()
+            ):
+                out.append({
+                    label: key or "(untagged)",
+                    "requests": int(count or 0),
+                    "cost_usd": round(float(total or 0.0), 6),
+                })
+            out.sort(key=lambda r: r["cost_usd"], reverse=True)
+            return out[:10]
+
+        by_tier_rows = (
+            session.query(RequestLog.tier, func.count(RequestLog.id), func.sum(RequestLog.cost_usd))
+            .filter(*filters)
+            .group_by(RequestLog.tier)
+            .all()
+        )
+        by_tier = sorted(
+            [
+                {"tier": tier or "unknown", "requests": int(count or 0), "cost_usd": round(float(total or 0.0), 6)}
+                for tier, count, total in by_tier_rows
+            ],
+            key=lambda r: r["cost_usd"],
+            reverse=True,
+        )
+        downgraded = int(
+            session.query(func.count(RequestLog.id)).filter(
+                *filters,
+                RequestLog.cache_hit == False,
+                RequestLog.tier != "web",
+                RequestLog.intended_tier.isnot(None),
+                RequestLog.intended_tier != RequestLog.tier,
+            ).scalar()
+            or 0
+        )
+        savings_pct = round(savings / hypothetical * 100, 1) if hypothetical > 0 else 0.0
+
+        return {
+            "generated_at": now.isoformat(),
+            "window_days": days,
+            "window_start": since.isoformat(),
+            "headline": (
+                f"RouteWise saved ${savings:.2f} ({savings_pct}%) versus an always-frontier bill "
+                f"across {requests} requests in the last {days} days."
+            ),
+            "summary": {
+                "requests": requests,
+                "cost_usd": round(cost, 6),
+                "hypothetical_frontier_usd": round(hypothetical, 6),
+                "savings_usd": round(savings, 6),
+                "savings_pct": savings_pct,
+                "cache_hits": cache_hits,
+                "cache_hit_rate_pct": round(cache_hits / requests * 100, 1) if requests else 0.0,
+                "cache_savings_usd": round(cache_savings, 6),
+                "fallback_rate_pct": round(fallbacks / requests * 100, 1) if requests else 0.0,
+                "budget_capped": budget_capped,
+                "avg_latency_ms": round(avg_latency, 1),
+            },
+            "downgraded_requests": downgraded,
+            "downgrade_rate_pct": round(downgraded / requests * 100, 1) if requests else 0.0,
+            "by_tier": by_tier,
+            "top_teams": grouped(RequestLog.team_id, "team"),
+            "top_tags": grouped(RequestLog.feature_tag, "tag"),
         }
     finally:
         session.close()
