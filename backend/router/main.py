@@ -116,6 +116,50 @@ def _check_and_fire_alerts():
                 )
                 breached = last_hour >= trigger_limit and (avg_hourly > 0 or last_hour >= floor)
 
+            elif rule.alert_type == "spend_anomaly":
+                # Unlike spend_spike (hourly, account-wide), this compares each
+                # key and team's last 24h against its own prior 7-day daily
+                # average. A single busy key stands out even when the rest of
+                # the account is quiet.
+                key_ids = [k.id for k in session.query(ApiKey.id).filter(func.cast(ApiKey.user_id, String) == rule.user_id, ApiKey.is_active == True).all()]
+                if not key_ids:
+                    continue
+                last24_start = now - timedelta(hours=24)
+                baseline_start = now - timedelta(days=8)
+                baseline_end = now - timedelta(hours=24)
+                targets = []
+                keys = session.query(ApiKey).filter(func.cast(ApiKey.user_id, String) == rule.user_id, ApiKey.is_active == True).all()
+                for k in keys:
+                    last24 = float(key_spend(session, k.id, last24_start))
+                    window = float(key_spend(session, k.id, baseline_start)) - float(key_spend(session, k.id, baseline_end))
+                    targets.append({"scope": "key", "name": k.name or f"key {k.id}", "last24": last24, "baseline": window / 7.0})
+                teams = session.query(Team).filter(func.cast(Team.user_id, String) == rule.user_id, Team.is_active == True).all()
+                for t in teams:
+                    last24 = float(team_spend(session, t.id, last24_start))
+                    window = float(team_spend(session, t.id, baseline_start)) - float(team_spend(session, t.id, baseline_end))
+                    targets.append({"scope": "team", "name": t.name, "last24": last24, "baseline": window / 7.0})
+
+                candidates = [t for t in targets if t["baseline"] > 0 and t["last24"] >= 0.01]
+                if not candidates:
+                    continue
+                for t in candidates:
+                    t["ratio"] = t["last24"] / t["baseline"]
+                worst = max(candidates, key=lambda t: t["ratio"])
+                threshold_pct = float(rule.threshold)
+                pct_above = (worst["ratio"] - 1) * 100
+                breached = pct_above >= threshold_pct
+                payload["scope"] = worst["scope"]
+                payload["target"] = worst["name"]
+                payload["last_24h_usd"] = round(worst["last24"], 6)
+                payload["baseline_daily_usd"] = round(worst["baseline"], 6)
+                payload["percent_above_baseline"] = round(pct_above, 1)
+                payload["current_value"] = round(worst["last24"], 6)
+                payload["message"] = (
+                    f"Spend anomaly: {worst['scope']} '{worst['name']}' spent "
+                    f"${worst['last24']:.2f} in the last 24h, {pct_above:.0f}% above its "
+                    f"${worst['baseline']:.2f}/day 7-day baseline (threshold {threshold_pct:.0f}%)"
+                )
+
             elif rule.alert_type == "budget_forecast":
                 # threshold is a runway in days. Fire when any key or team budget
                 # is already over its monthly cap, is projected to end the month
