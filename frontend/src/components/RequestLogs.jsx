@@ -119,6 +119,11 @@ function LogRow({ log, isExpanded, onToggle, apiKey }) {
             <div className="text-muted py-4 text-center">Loading detail…</div>
           ) : detail ? (
             <div className="space-y-2">
+              {log.route_reason && (
+                <DetailSection title="Routing decision">
+                  <p className="font-mono text-[11px] text-primary leading-relaxed">{log.route_reason}</p>
+                </DetailSection>
+              )}
               <DetailSection title="Query">
                 <p className="text-primary leading-relaxed">{detail.query}</p>
               </DetailSection>
