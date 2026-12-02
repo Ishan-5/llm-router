@@ -7,6 +7,10 @@ __pycache__/
 node_modules/
 *.bak_*
 
+# Personal notes, session dumps, resumes and other local-only material.
+# Keep these in one folder so they can never be committed by accident.
+personal/
+
 
 .env
 .env.local
@@ -32,27 +36,17 @@ backend/ab_easy_*.json
 backend/ab_*smoke*.json
 backend/ab_*.log
 
-ARCHITECTURE.md
+# Root-only scratch notes. The tracked docs live in docs/.
+/ARCHITECTURE.md
 METRICS.md
 PRODUCTION_UPGRADE.md
-production_upgrade_needed.md
-Resume_Devansh_Kumar_Pandey.md
 
+# Untracked project notes/changelog (local-only for now).
 PROJECT_FEATURES_AND_UPDATES.md
 updates.md
 backend/MODEL_SPEC.md
-routewise.pdf
-session-ses_00a4.md
-session-ses_01d4.md
-WORK_TRACKER.md
-interview_prep_qna.md
-interview_prep_technical_depth.md
-interview_prep_workflow.md
-senior_ai_eng_interview_prep.md
-senior_ai_eng_potential_questions.md
-presentation.md
-INTERVIEW_PREP_BACKEND.md
 
+# Personal files live in personal/ (ignored above); do not re-add them here.
 # Coverage artifacts (pytest-cov)
 .coverage
 .coverage.*
