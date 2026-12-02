@@ -193,16 +193,41 @@ export async function explainRoute(query, { overrideTier = null, threshold = nul
   return res.json()
 }
 
-export async function sendFeedback(requestLogId, feedback, reason = '') {
+export async function sendFeedback(requestLogId, feedback, reason = '', expectedTier = null) {
+  const body = { request_log_id: requestLogId, feedback, reason }
+  if (expectedTier) body.expected_tier = expectedTier
   const res = await fetch(`${API_BASE}/route/feedback`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${API_KEY}` },
-    body: JSON.stringify({ request_log_id: requestLogId, feedback, reason }),
+    body: JSON.stringify(body),
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Feedback failed' }))
     throw new Error(err.detail || 'Feedback failed')
   }
+  return res.json()
+}
+
+export async function labelRequest(requestLogId, expectedTier, key) {
+  const authKey = key || API_KEY
+  const res = await fetch(`${API_BASE}/route/label`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authKey}` },
+    body: JSON.stringify({ request_log_id: requestLogId, expected_tier: expectedTier || null }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Label failed' }))
+    throw new Error(err.detail || 'Label failed')
+  }
+  return res.json()
+}
+
+export async function fetchLabelingQueue(limit = 25, key) {
+  const authKey = key || API_KEY
+  const res = await fetch(`${API_BASE}/labeling/queue?limit=${encodeURIComponent(limit)}`, {
+    headers: { 'Authorization': `Bearer ${authKey}` },
+  })
+  if (!res.ok) throw new Error('Could not load the labeling queue')
   return res.json()
 }
 
@@ -380,6 +405,43 @@ export async function downloadChargebackCsv(days = 30, key) {
   a.click()
   a.remove()
   URL.revokeObjectURL(url)
+}
+
+async function _anyAuthHeaders(key) {
+  const authKey = key || API_KEY
+  const headers = {}
+  if (authKey) {
+    headers['Authorization'] = `Bearer ${authKey}`
+  } else {
+    try {
+      const { supabase } = await import('./supabase')
+      const { data: { session } } = await supabase.auth.getSession()
+      if (session?.access_token) headers['Authorization'] = `Bearer ${session.access_token}`
+    } catch {}
+  }
+  return headers
+}
+
+export async function fetchTagAnalytics(days = 30, key) {
+  const headers = await _anyAuthHeaders(key)
+  if (!headers['Authorization']) throw new Error('Sign in or configure an API key to view tag analytics')
+  const res = await fetch(`${API_BASE}/analytics/tags?days=${encodeURIComponent(days)}`, { headers })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to load tag analytics')
+  }
+  return res.json()
+}
+
+export async function fetchSavingsReport(days = 30, key) {
+  const headers = await _anyAuthHeaders(key)
+  if (!headers['Authorization']) throw new Error('Sign in or configure an API key to view the savings report')
+  const res = await fetch(`${API_BASE}/report/savings?days=${encodeURIComponent(days)}`, { headers })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to load the savings report')
+  }
+  return res.json()
 }
 
 // ------------------------------------------------------------------
