@@ -64,6 +64,54 @@ class CatalogResponse(BaseModel):
     count: int
 
 
+class BillProjectRequest(BaseModel):
+    """Project from the bill a visitor already pays, not from token guesses.
+
+    The bill is the baseline: every dollar they spend today is assumed to be on
+    one frontier model. That makes the answer scale with their actual spend
+    instead of a synthetic request count, which is the number a buyer trusts.
+    """
+    model_config = {"protected_namespaces": ()}
+
+    monthly_bill_usd: float = Field(..., gt=0, le=100_000_000)
+    requests_per_month: int | None = Field(default=None, gt=0, le=100_000_000)
+    input_tokens: int | None = Field(default=None, ge=0, le=10_000_000)
+    output_tokens: int | None = Field(default=None, ge=0, le=10_000_000)
+    frontier_model: str | None = None
+    workload: str = "mixed"
+    mode: str = "balanced"
+    tier_mix: dict[str, float] | None = None
+    tier_models: dict[str, str] | None = None
+
+    @field_validator("mode")
+    @classmethod
+    def _known_mode(cls, v: str) -> str:
+        if v not in MODE_MARGINS:
+            raise ValueError(f"mode must be one of {sorted(MODE_MARGINS)}")
+        return v
+
+    @field_validator("workload")
+    @classmethod
+    def _known_workload(cls, v: str) -> str:
+        if v not in WORKLOAD_MIXES:
+            raise ValueError(f"workload must be one of {sorted(WORKLOAD_MIXES)}")
+        return v
+
+
+# The honest fallback when someone has a bill but no traffic breakdown. These
+# are explicitly assumptions, returned as such, never presented as measured.
+WORKLOAD_MIXES = {
+    "simple": {"cheap": 0.70, "mid": 0.25, "frontier": 0.05},
+    "mixed": {"cheap": 0.50, "mid": 0.35, "frontier": 0.15},
+    "complex": {"cheap": 0.20, "mid": 0.45, "frontier": 0.35},
+}
+
+# A bill without token counts still needs a shape. 500/500 is the chat norm the
+# main calculator already defaults to.
+DEFAULT_INPUT_TOKENS = 500
+DEFAULT_OUTPUT_TOKENS = 500
+
+
 @router.get("/catalog", response_model=CatalogResponse)
 def catalog():
     """Live per-model prices, for the picker. Falls back to our own tiers."""
@@ -221,5 +269,136 @@ def project(req: ProjectRequest):
         "caveat": (
             "Projection from your inputs, not a measurement. Only real routed "
             "traffic turns an estimate into a verified saving."
+        ),
+    }
+
+
+@router.post("/project/bill")
+def project_bill(req: BillProjectRequest):
+    """Project routing cost and savings from a visitor's current bill.
+
+    This is the "paste your bill" path: the monthly bill is the baseline, so
+    the result is expressed against money the visitor already recognises. The
+    tier mix comes from a stated breakdown or a labelled workload profile; the
+    token shape can be supplied or falls back to 500/500. Every assumption is
+    echoed in `assumptions`, and the response is always `is_estimate`.
+    """
+    input_tokens = DEFAULT_INPUT_TOKENS if req.input_tokens is None else req.input_tokens
+    output_tokens = DEFAULT_OUTPUT_TOKENS if req.output_tokens is None else req.output_tokens
+    tokens_assumed = req.input_tokens is None or req.output_tokens is None
+    if not (input_tokens or output_tokens):
+        raise HTTPException(400, "input_tokens and output_tokens cannot both be zero")
+
+    if req.tier_mix:
+        mix = _tier_mix_from_input(req.tier_mix)
+        mix_source = "asserted"
+    else:
+        mix = WORKLOAD_MIXES[req.workload]
+        mix_source = "workload"
+
+    tier_models = dict(req.tier_models or {})
+    if req.frontier_model and "frontier" not in tier_models:
+        tier_models["frontier"] = req.frontier_model
+    prices, missing = _resolve_tier_prices(tier_models)
+    frontier = prices["frontier"]
+
+    per_request = {}
+    routed_per_request = 0.0
+    for tier, share in mix.items():
+        if share <= 0:
+            continue
+        row = prices[tier]
+        cost = (
+            input_tokens / 1_000_000 * row["input_per_m"]
+            + output_tokens / 1_000_000 * row["output_per_m"]
+        )
+        per_request[tier] = {
+            "share_pct": round(share * 100, 1),
+            "model": row["id"],
+            "name": row.get("name"),
+            "cost_per_request": cost,
+        }
+        routed_per_request += share * cost
+
+    baseline_per_request = (
+        input_tokens / 1_000_000 * frontier["input_per_m"]
+        + output_tokens / 1_000_000 * frontier["output_per_m"]
+    )
+    if baseline_per_request <= 0:
+        raise HTTPException(400, "the selected baseline model has no usable price")
+
+    # Both costs scale with volume, so the ratio is volume-independent. The
+    # visitor's actual bill then anchors the dollar result.
+    ratio = routed_per_request / baseline_per_request
+    monthly_routed = req.monthly_bill_usd * ratio
+    monthly_saved = req.monthly_bill_usd - monthly_routed
+    savings_pct = (1.0 - ratio) * 100.0
+
+    requests_estimated = req.requests_per_month is None
+    if requests_estimated:
+        # What volume would produce this bill on the baseline model?
+        requests_per_month = max(1, round(req.monthly_bill_usd / baseline_per_request))
+        implied_bill = req.monthly_bill_usd
+    else:
+        requests_per_month = req.requests_per_month
+        implied_bill = baseline_per_request * requests_per_month
+
+    assumptions = [
+        f"Current spend assumed to be all on {frontier['id']}.",
+    ]
+    if requests_estimated:
+        assumptions.append(
+            "Request volume estimated from your bill at the token shape below."
+        )
+    if tokens_assumed:
+        assumptions.append(
+            f"Token shape assumed at {DEFAULT_INPUT_TOKENS} input / "
+            f"{DEFAULT_OUTPUT_TOKENS} output tokens per request."
+        )
+    if mix_source == "workload":
+        assumptions.append(
+            f"Tier mix assumed from the '{req.workload}' workload profile."
+        )
+
+    return {
+        "is_estimate": True,
+        "mix_source": mix_source,
+        "workload": req.workload,
+        "inputs": {
+            "monthly_bill_usd": req.monthly_bill_usd,
+            "requests_per_month": requests_per_month,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "mode": req.mode,
+        },
+        "bill": {
+            "monthly_usd": req.monthly_bill_usd,
+            "requests_per_month": requests_per_month,
+            "requests_estimated": requests_estimated,
+            "tokens_assumed": tokens_assumed,
+            # What the stated/estimated volume costs at baseline rates. When the
+            # volume is estimated this equals the bill by construction; when it
+            # was supplied, a gap means the bill and token shape disagree.
+            "implied_bill_from_tokens": implied_bill,
+        },
+        "tier_mix": {k: round(v * 100, 1) for k, v in mix.items()},
+        "tiers": per_request,
+        "baseline_model": frontier["id"],
+        "baseline_name": frontier.get("name"),
+        "cost_per_request_baseline": baseline_per_request,
+        "cost_per_request_routed": routed_per_request,
+        "monthly_cost_baseline": req.monthly_bill_usd,
+        "monthly_cost_routed": monthly_routed,
+        "monthly_saved": monthly_saved,
+        "yearly_saved": monthly_saved * 12,
+        "daily_saved": monthly_saved / 30.0,
+        "savings_pct": round(savings_pct, 1),
+        "cheapest_tier": min(per_request, key=lambda t: per_request[t]["cost_per_request"]) if per_request else None,
+        "unpriced_tiers_fell_back": missing,
+        "assumptions": assumptions,
+        "caveat": (
+            "Bill-scaled projection, not a measurement. It assumes today's spend "
+            "is all on the baseline model at the token shape above; replace the "
+            "assumptions with real traffic before treating this as verified."
         ),
     }
