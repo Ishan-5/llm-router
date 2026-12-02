@@ -444,6 +444,29 @@ export async function fetchSavingsReport(days = 30, key) {
   return res.json()
 }
 
+export async function fetchProviderHealth(key) {
+  const headers = await _anyAuthHeaders(key)
+  if (!headers['Authorization']) throw new Error('Sign in or configure an API key to view provider health')
+  const res = await fetch(`${API_BASE}/providers/health`, { headers })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to load provider health')
+  }
+  return res.json()
+}
+
+export async function fetchProviderTimeline(limit = 50, hours = 24, key) {
+  const headers = await _anyAuthHeaders(key)
+  if (!headers['Authorization']) throw new Error('Sign in or configure an API key to load the failover timeline')
+  const params = new URLSearchParams({ limit: String(limit), hours: String(hours) })
+  const res = await fetch(`${API_BASE}/providers/timeline?${params}`, { headers })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to load the failover timeline')
+  }
+  return res.json()
+}
+
 // ------------------------------------------------------------------
 // Teams: the budget bucket keys belong to
 //
