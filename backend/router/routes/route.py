@@ -687,6 +687,7 @@ class FeedbackRequest(BaseModel):
     request_log_id: int
     feedback: str  # 'up' | 'down'
     reason: str | None = None
+    expected_tier: str | None = None  # optional human tier correction
 
     @field_validator("feedback")
     @classmethod
@@ -702,6 +703,25 @@ class FeedbackRequest(BaseModel):
             v = v.strip()
             if len(v) > 1000:
                 raise ValueError("reason cannot exceed 1000 characters")
+        return v
+
+    @field_validator("expected_tier")
+    @classmethod
+    def validate_expected_tier(cls, v):
+        if v is not None and v not in ("cheap", "mid", "frontier"):
+            raise ValueError("expected_tier must be cheap, mid, frontier, or null")
+        return v
+
+
+class LabelRequest(BaseModel):
+    request_log_id: int
+    expected_tier: str | None = None
+
+    @field_validator("expected_tier")
+    @classmethod
+    def validate_expected_tier(cls, v):
+        if v is not None and v not in ("cheap", "mid", "frontier"):
+            raise ValueError("expected_tier must be cheap, mid, frontier, or null")
         return v
 
 
@@ -721,6 +741,8 @@ async def submit_feedback(req: FeedbackRequest, api_key: ApiKey = Depends(requir
             raise HTTPException(status_code=404, detail="Request log entry not found")
         entry.feedback = req.feedback
         entry.feedback_reason = req.reason or None
+        if req.expected_tier is not None:
+            entry.expected_tier = req.expected_tier
         session.commit()
     except HTTPException:
         raise
@@ -731,3 +753,41 @@ async def submit_feedback(req: FeedbackRequest, api_key: ApiKey = Depends(requir
     finally:
         session.close()
     return {"ok": True, "request_log_id": req.request_log_id, "feedback": req.feedback}
+
+
+@router.post("/route/label")
+async def label_request(req: LabelRequest, api_key: ApiKey = Depends(require_api_key)):
+    """Record the tier a person believes the request should have used.
+
+    Separate from thumbs up/down: a label can be applied without judging the
+    answer, which is what the review queue needs. Passing null clears a label.
+    """
+    session = SessionLocal()
+    try:
+        entry = (
+            session.query(RequestLog)
+            .filter(
+                RequestLog.id == req.request_log_id,
+                RequestLog.api_key_id == api_key.id,
+            )
+            .first()
+        )
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Request log entry not found")
+        entry.expected_tier = req.expected_tier
+        session.commit()
+        return {
+            "ok": True,
+            "request_log_id": entry.id,
+            "expected_tier": entry.expected_tier,
+            "routed_tier": entry.tier,
+            "agrees": entry.expected_tier == entry.tier,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        session.rollback()
+        log.error("label_request failed: %s", e)
+        raise HTTPException(status_code=500, detail="Failed to save label")
+    finally:
+        session.close()

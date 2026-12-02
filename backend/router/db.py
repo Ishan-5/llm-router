@@ -127,6 +127,7 @@ class RequestLog(Base):
     llm_difficulty_score = Column(Float, nullable=True)  # LLM-as-labeler ground-truth difficulty (0-10)
     llm_predicted_tier = Column(String, nullable=True)   # tier the router would pick from the LLM label
     label_judged = Column(Boolean, nullable=True, default=False)
+    expected_tier = Column(String, nullable=True)        # human correction from the labeling queue
     feedback = Column(String, nullable=True, index=True)  # up | down | None
     feedback_reason = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -227,6 +228,7 @@ _LATE_COLUMNS = (
     ("request_logs", "llm_difficulty_score", "FLOAT"),
     ("request_logs", "llm_predicted_tier", "VARCHAR"),
     ("request_logs", "label_judged", "BOOLEAN DEFAULT FALSE"),
+    ("request_logs", "expected_tier", "VARCHAR"),
     ("request_logs", "tokens_saved_usd", "FLOAT"),
     ("request_logs", "team_id", "VARCHAR"),
     ("request_logs", "feature_tag", "VARCHAR"),
