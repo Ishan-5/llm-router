@@ -1794,6 +1794,14 @@ export default function DashboardPage() {
                           {chip.text}
                         </span>
                       )}
+                      {k.usage?.stale && (
+                        <span
+                          title={`No requests in the last ${k.usage.window_days} days`}
+                          className="font-mono text-[10px] px-1.5 py-0.5 rounded border border-line text-muted"
+                        >
+                          stale
+                        </span>
+                      )}
                     </div>
                     <p className="font-mono text-[10px] text-muted">{maskKey(k.key)}</p>
                     <p className="font-mono text-[10px] text-muted">
@@ -1811,6 +1819,27 @@ export default function DashboardPage() {
                         </>
                       )}
                     </p>
+                    {k.usage && (
+                      <p className="font-mono text-[10px] text-muted mt-0.5">
+                        {k.usage.last_used_at
+                          ? `last used ${new Date(k.usage.last_used_at).toLocaleDateString()}`
+                          : 'never used'}
+                        <span className="mx-1.5">·</span>
+                        {k.usage.requests_30d} req / {k.usage.window_days}d
+                        {k.usage.cost_30d > 0 && (
+                          <>
+                            <span className="mx-1.5">·</span>
+                            <span>${Number(k.usage.cost_30d).toFixed(2)}</span>
+                          </>
+                        )}
+                        {k.usage.error_rate_30d > 0 && (
+                          <>
+                            <span className="mx-1.5">·</span>
+                            <span className="text-danger">{k.usage.error_rate_30d}% errors</span>
+                          </>
+                        )}
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5">
                       <BudgetControl
                         label="daily"
