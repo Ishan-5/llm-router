@@ -70,6 +70,7 @@
 - [Quick start](#-quick-start) — first query in ~30 seconds
 - [Why RouteWise?](#-why-routewise) — the problem, and how it differs from a gateway
 - [Features](#-features) — everything on one screen
+- [Savings calculator and bill import](#-savings-calculator-and-bill-import) — project from volume or your current bill
 
 **How it works**
 - [Meet emma, lisa & kate](#-meet-emma-lisa--kate--three-routing-policies) — three routing policies
@@ -85,7 +86,7 @@
 **Integrate & operate**
 - [Bring your own model (BYOM)](#-bring-your-own-model-byom)
 - [SDK](#-sdk) · [Terminal CLI](#-terminal-cli) · [MCP gateway](#-mcp-gateway)
-- [Observability](#-observability) · [Spend tags](#spend-tags-by-team-or-feature) · [Teams and budgets](#teams-and-monthly-budgets)
+- [Observability](#-observability) · [Dashboard and operations](#dashboard-and-operations) · [Spend tags](#spend-tags-by-team-or-feature) · [Teams and budgets](#teams-and-monthly-budgets)
 - [Security](#-security) · [Alerting](#-alerting)
 - [Running it locally](#-running-it-locally) · [Docker](#-running-it-with-docker)
 
@@ -160,6 +161,7 @@ client.chat.completions.create(
 | I want to… | Read |
 |---|---|
 | Browse every integration surface, searchable, with copy-paste snippets | **[/guide](frontend/src/components/GuidePage.jsx)** in the app |
+| See what my **current bill** would cost with routing | [Savings calculator and bill import](#-savings-calculator-and-bill-import) — `/bill`, or the final step of `/get-started` |
 | Put RouteWise behind a **customer support chatbot** | [`customer-support/README.md`](customer-support/README.md) |
 | Roll it out to a **team** — keys, budgets, alerts, one threshold | [Teams and budgets](#teams-and-monthly-budgets) + [Known limitations](#-known-limitations) |
 | Understand the full request pipeline and scoring math | [How it works](#-how-it-works) |
@@ -253,6 +255,12 @@ well?** The two compose.
 | `npm i -g routewise` → ask, stream, and chat right in your shell, zero runtime deps | One command walks config, backend, providers, and a live ask | `stats`, `logs`, `analytics` — no browser needed |
 | 🎯 **Live route preview** | 🎨 **Readable answers** | ⏹️ **Stop mid-stream** |
 | The composer shows the tier, model and real price/M the router would pick as you type — via `/route/explain`, **no model call** | Markdown answers with syntax-highlighted code, per-block copy, and tables that scroll instead of overflowing | Cancel a long generation from the composer; the partial answer stays on screen |
+| 🧾 **Estimate from your bill** | 🩺 **Provider health** | 🧪 **Policy replay** |
+| Paste your current monthly LLM bill and see projected routed spend and savings — no request counts required; the result pre-fills the full calculator | Live circuit state and key-pool health, plus a timeline that merges circuit transitions with real failovers | Replay logged traffic or pasted prompts through another policy before you switch — no LLM calls |
+| 🏷️ **Tag cost explorer** | 📤 **Shareable savings report** | 🖊️ **Labeling queue** |
+| Every feature and team tag ranked by spend, with tier mix and cache context beside the money | A one-page savings snapshot with print-to-PDF for finance or a customer | Human tier corrections stored next to the router's choice — agreement is a real quality metric |
+| 🔎 **Spend insights** | 📦 **Chargeback CSV** | 📜 **Alert history** |
+| Current window vs the previous one, with the drivers behind the change and ranked recommendations | Per-team, per-tag, per-key 30-day export for finance and chargeback | Every fire and test delivery with its outcome, newest first |
 
 ---
 
@@ -503,10 +511,48 @@ tiers that actually cost money, that is 49% cheap / 29% mid / 21% frontier:
 > It is **not a constant** — savings are a function of how much of your traffic
 > is genuinely hard. Roughly: 65% if 10% of queries are hard, 59% at 19%, 51%
 > at 30%, 36% at 50%. The [savings calculator](/calculator) sets all three
-> variables, and the dashboard shows each account its own figure from real
-> logged traffic.
+> variables — or [start from your bill](/bill) — and the dashboard shows each
+> account its own figure from real logged traffic.
 >
 > Semantic-cache hits add further savings — cached answers cost **$0** in tokens.
+
+---
+
+## 🧾 Savings calculator and bill import
+
+Two ways to answer "what would this save **me**?", both backed by the projection
+endpoints and both explicitly labelled `is_estimate`:
+
+- **`/calculator` — start from volume.** Set requests/day and average input/output
+  tokens, then either paste up to 50 real prompts (scored by the same classifier the
+  router uses) or state your own cheap/mid/frontier split. Economy, Balanced and
+  Quality move the same tier boundaries as the live router.
+- **`/bill` — start from your bill.** Paste your current monthly LLM spend; requests
+  per month is optional and is estimated from the bill when blank. Pick the
+  provider/model you use today, a workload profile (`simple`, `mixed`, `complex`) or
+  an explicit mix, and the router scales your actual bill by its cost ratio. The
+  result is anchored to money you already recognise, with every assumption printed
+  next to it.
+
+The bill result carries volume, token shape, baseline model and tier mix into the
+full calculator, so you can keep adjusting the same projection. The onboarding
+wizard's final step uses the same component, and **Skip for now** is always available.
+
+```bash
+# From a bill (the "paste your bill" path)
+curl -X POST https://your-backend/project/bill \
+  -H "Content-Type: application/json" \
+  -d '{"monthly_bill_usd": 1200, "workload": "mixed"}'
+
+# From volume and a stated tier mix
+curl -X POST https://your-backend/project \
+  -H "Content-Type: application/json" \
+  -d '{"requests_per_month": 30000, "input_tokens": 800, "output_tokens": 400,
+       "tier_mix": {"cheap": 0.5, "mid": 0.3, "frontier": 0.2}}'
+```
+
+Neither endpoint reads `request_logs`, so a projection can never inherit the public
+dashboard's traffic. Only real routed traffic turns an estimate into a measurement.
 
 ---
 
@@ -691,6 +737,47 @@ Series include `routewise_requests_total`, `routewise_request_duration_seconds`,
 model name. A ready-to-edit scrape config lives in
 [`observability/prometheus.yml`](observability/prometheus.yml).
 
+### Dashboard and operations
+
+The dashboard is the operator surface, not a demo. Every tab shares the signed-in
+session and the selected key:
+
+| Tab | What it answers |
+|---|---|
+| **Overview** | Spend, cache hit rate, tier mix and latency for the selected key. |
+| **API keys** | Per-key caps, routing defaults, BYOM, last-used time, and **stale** chips for keys safe to revoke. |
+| **Teams** | Shared monthly budgets, burn/day, projected month-end spend and runway. |
+| **Playground** | Compare assessed tier, model and price across policies before sending a real request. |
+| **Analytics** | 24h-vs-previous spend insights, top drivers, ranked recommendations, and a 30-day chargeback CSV. |
+| **Provider health** | Live circuit breaker state and key-pool health, plus a timeline that merges circuit transitions with real failovers. |
+| **Tags** | Spend and routing mix grouped by feature tag, so the burning feature is visible, not just the total. |
+| **Savings report** | A shareable one-page snapshot of what routing saved; print/save-PDF uses the browser, with no server-side document to keep in sync. |
+| **Replay** | Re-run logged traffic or sample prompts through a different policy and compare cost/quality — no LLM calls. |
+| **Request logs** | Server-side filters (team, feature, tier, cache, budget, query text), the persisted routing reason on every request, and CSV export. |
+| **Labeling** | Review requests where a human disagrees with the router and store the corrected tier beside the original choice. |
+| **Alerts** | Create, test and review cost, error, latency, spike, anomaly and budget-forecast rules with delivery history. |
+
+Two read-only endpoints back the health tab, and both use the free `/providers`
+rate-limit bucket:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /providers/health` | Current circuit state (closed / half-open / open), key pools and per-provider statuses. |
+| `GET /providers/timeline` | Circuit transitions merged with logged failovers, newest first. |
+
+The operational endpoints behind the other tabs return the same data the dashboard
+renders, so anything on screen is scriptable:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /spend-insights?window_hours=24` | Current vs previous spend, drivers, highlights and ranked recommendations. |
+| `GET /analytics/tags?days=30` | Spend and routing mix grouped by feature tag. |
+| `GET /report/savings?days=30` | Shareable savings snapshot — requests, routed cost, frontier baseline and savings. |
+| `GET /export/chargeback.csv?days=30` | Finance export by team, feature tag and key. |
+| `GET /export/logs.csv` | The filtered log view, exported with the same query parameters. |
+| `GET /labeling/queue?limit=25` | Requests worth review, with any human tier correction beside the router's choice. |
+| `GET /logs` | Server-side filters for team, feature, tier, cache, budget and query text; each row carries its routing reason. |
+
 ### Spend tags by team or feature
 
 A total tells you what you spent; a tag tells you **who** spent it. Two optional
@@ -758,6 +845,11 @@ quality drops. Keys inherit their team's name as the default `team_id` tag; an
 explicit `X-RouteWise-Team` header still wins. Deleting a team detaches its keys
 instead of revoking them, so a key already baked into someone's config keeps
 working.
+
+Every key and team row also carries a forecast: **burn/day**, **projected month-end
+spend**, and **days of runway**. A key that has never been used is flagged **stale**,
+so a forgotten credential is easy to find and revoke. The same numbers feed the
+`budget_forecast` alert type below.
 
 ```bash
 # Owner-only: both endpoints take a Supabase session, not an rw_ key.
@@ -1042,8 +1134,9 @@ cache → classifier → failover, same as `/route`. Responses are prefixed with
 
 ## 🔔 Alerting
 
-Webhook alerts on **cost**, **error rate**, or **latency** thresholds — via dashboard or API.
-Alerts fire at most once per hour per rule.
+Webhook alerts on **cost**, **error rate**, **latency**, a **spend spike**, a per-key
+or per-team **spend anomaly**, or a **budget forecast** — via dashboard or API. Alerts
+fire at most once per hour per rule.
 
 ```bash
 # Create an alert
@@ -1068,6 +1161,14 @@ Webhook payload:
 | `daily_spend` | today's spend ≥ threshold (USD) |
 | `error_rate` | failed requests in last hour ≥ threshold (%) |
 | `latency` | avg latency in last hour ≥ threshold (ms) |
+| `spend_spike` | last-hour spend ≥ threshold % above the prior 23h hourly average |
+| `spend_anomaly` | a single key or team ≥ threshold % above its own 7-day daily average over the last 24h |
+| `budget_forecast` | a key or team is already over cap, projected to exceed it, or has fewer than the threshold days of runway |
+
+Every rule can be **tested** from the dashboard (`POST /alerts/{id}/test`), which sends
+one sample payload to the webhook and reports whether delivery succeeded. The **Alerts**
+tab also keeps a history feed (`GET /alerts/history`) of every fire — rule, current value,
+delivery outcome, and whether it was a test — newest first.
 
 ---
 
