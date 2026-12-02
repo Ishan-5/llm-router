@@ -21,6 +21,7 @@ const ALERT_TYPES = [
   { value: 'error_rate', label: 'Error Rate', unit: '%', placeholder: '5', hint: 'Alert when error rate exceeds this % in the last hour' },
   { value: 'latency', label: 'Avg Latency', unit: 'ms', placeholder: '3000', hint: 'Alert when average latency exceeds this in the last hour' },
   { value: 'spend_spike', label: 'Spend Spike', unit: '% above baseline', placeholder: '100', hint: 'Alert when last-hour spend exceeds baseline hourly spend by this percent (baseline = prior 23h avg).' },
+  { value: 'budget_forecast', label: 'Budget Forecast', unit: 'days runway', placeholder: '7', hint: 'Alert when a key or team monthly budget is already over cap, projected to exceed it, or will run out within this many days.' },
 ]
 
 // A key's cap state, in the same three colours the rest of the dashboard uses.
@@ -798,7 +799,7 @@ function AlertsTab() {
   return (
     <div>
       <p className="text-muted text-sm mb-8">
-        Get notified via webhook when cost, error rate, latency, or a spend spike crosses a threshold.
+        Get notified via webhook when cost, error rate, latency, a spend spike, or a budget forecast crosses a threshold.
         Works with Slack, Discord, or any HTTP endpoint.
       </p>
 
