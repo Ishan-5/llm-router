@@ -48,8 +48,8 @@ class AlertRuleRequest(BaseModel):
     @field_validator("alert_type")
     @classmethod
     def validate_alert_type(cls, v):
-        if v not in ("daily_spend", "error_rate", "latency", "spend_spike"):
-            raise ValueError("alert_type must be daily_spend, error_rate, latency, or spend_spike")
+        if v not in ("daily_spend", "error_rate", "latency", "spend_spike", "budget_forecast"):
+            raise ValueError("alert_type must be daily_spend, error_rate, latency, spend_spike, or budget_forecast")
         return v
 
     @field_validator("threshold")
