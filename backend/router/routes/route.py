@@ -199,6 +199,7 @@ async def _preprocess(req: QueryRequest, api_key: ApiKey, start: float, _executo
                 "fallback_used": False, "cache_hit": False, "cache_similarity": None,
                 "model_id": "tavily/search", "input_tokens": 0, "output_tokens": 0,
                 "cost_usd": 0.0, "latency_ms": latency_ms,
+                "route_reason": "web search (fresh sources required)",
             })
             return {"type": "web", "answer": answer, "latency_ms": latency_ms, "log_id": log_id, "budget": budget.as_dict()}
 
@@ -272,6 +273,7 @@ async def _preprocess(req: QueryRequest, api_key: ApiKey, start: float, _executo
             "fallback_used": False, "cache_hit": True, "cache_similarity": cached["similarity"],
             "model_id": cached["model_id"], "input_tokens": 0, "output_tokens": 0,
             "cost_usd": 0.0, "latency_ms": latency_ms, "tokens_saved_usd": tokens_saved_usd,
+            "route_reason": f"cache hit (similarity {cached['similarity']:.2f})",
         })
         return {"type": "cache", "cached": cached, "tokens_saved_usd": tokens_saved_usd, "latency_ms": latency_ms, "log_id": log_id, "budget": budget.as_dict()}
 
@@ -408,10 +410,12 @@ async def route_query(req: QueryRequest, request: Request, api_key: ApiKey = Dep
             "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0,
             "latency_ms": round((time.time() - start) * 1000, 2),
             "budget_capped": over_budget, "budget_scope": budget["scope"] if over_budget else None,
+            "route_reason": pre["route_reason"],
         })
         raise HTTPException(status_code=503, detail="All model tiers failed to respond. Check your API keys or try again later.")
 
     latency_ms = round((time.time() - start) * 1000, 2)
+    route_reason = pre["route_reason"] if not result["fallback_used"] else f"{pre['route_reason']} (fallback to {result['tier']})"
     log_id = log_request({
         "api_key_id": api_key.id, "user_id": api_key.user_id, **tags,
         "query": sanitize_pii(req.query), "response": result["text"],
@@ -422,6 +426,7 @@ async def route_query(req: QueryRequest, request: Request, api_key: ApiKey = Dep
         "cost_usd": result["cost_usd"],
         "latency_ms": result["latency_ms"] if "latency_ms" in result else latency_ms,
         "budget_capped": over_budget, "budget_scope": budget["scope"] if over_budget else None,
+        "route_reason": route_reason,
     })
     if not key_cache_bypassed(api_key):
         loop.run_in_executor(executor, _cache_store, req.query, result["text"], result["tier"], result["model_id"], result["cost_usd"], result["input_tokens"], result["output_tokens"], api_key.id, pre.get("context"))
@@ -630,6 +635,7 @@ async def route_query_stream(req: QueryRequest, request: Request, api_key: ApiKe
         fallback_used = meta["tier"] != routing_tier
         cross_provider_fallback = meta["tier"] == "gemini"
 
+        route_reason = pre["route_reason"] if not fallback_used else f"{pre['route_reason']} (fallback to {meta['tier']})"
         log_id = log_request({
             "api_key_id": api_key.id, "user_id": api_key.user_id, **tags,
             "query": sanitize_pii(req.query), "response": full_response,
@@ -639,6 +645,7 @@ async def route_query_stream(req: QueryRequest, request: Request, api_key: ApiKe
             "input_tokens": meta["input_tokens"], "output_tokens": meta["output_tokens"],
             "cost_usd": meta["cost_usd"], "latency_ms": latency_ms,
             "budget_capped": over_budget, "budget_scope": budget["scope"] if over_budget else None,
+            "route_reason": route_reason,
         })
         if not key_cache_bypassed(api_key):
             loop.run_in_executor(executor, _cache_store, req.query, full_response,
@@ -668,11 +675,7 @@ async def route_query_stream(req: QueryRequest, request: Request, api_key: ApiKe
             "n_tiers": len(pre["available_tiers"]),
             "cheap_ceil": pre["cheap_ceil"],
             "frontier_floor": pre["frontier_floor"],
-            "route_reason": (
-                pre["route_reason"]
-                if not fallback_used
-                else f"{pre['route_reason']} (fallback to {meta['tier']})"
-            ),
+            "route_reason": route_reason,
             "budget": budget,
         }
         yield f"data: {json.dumps(done_event)}\n\n"
