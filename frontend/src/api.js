@@ -699,6 +699,21 @@ export async function projectSavings(payload) {
   return res.json()
 }
 
+// Bill-first projection: the visitor supplies what they already pay, so the
+// result is anchored to a number they recognise instead of a synthetic volume.
+export async function projectBill(payload) {
+  const res = await fetch(`${API_BASE}/project/bill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Bill projection failed - is the backend running?')
+  }
+  return res.json()
+}
+
 // ------------------------------------------------------------------
 // Admin API (requires Supabase JWT from admin user)
 // ------------------------------------------------------------------
