@@ -7,6 +7,9 @@ import RequestLogs from './RequestLogs'
 import CostAnalytics from './CostAnalytics'
 import ApiPlayground from './ApiPlayground'
 import TeamsTab from './TeamsTab'
+import TagExplorer from './TagExplorer'
+import SavingsReport from './SavingsReport'
+import LabelingQueue from './LabelingQueue'
 
 async function authHeaders() {
   const { data: { session } } = await supabase.auth.getSession()
@@ -21,6 +24,7 @@ const ALERT_TYPES = [
   { value: 'error_rate', label: 'Error Rate', unit: '%', placeholder: '5', hint: 'Alert when error rate exceeds this % in the last hour' },
   { value: 'latency', label: 'Avg Latency', unit: 'ms', placeholder: '3000', hint: 'Alert when average latency exceeds this in the last hour' },
   { value: 'spend_spike', label: 'Spend Spike', unit: '% above baseline', placeholder: '100', hint: 'Alert when last-hour spend exceeds baseline hourly spend by this percent (baseline = prior 23h avg).' },
+  { value: 'spend_anomaly', label: 'Spend Anomaly', unit: '% above 7-day baseline', placeholder: '150', hint: 'Alert when any key or team spends this much above its own 7-day daily average over the last 24h. Catches one runaway key even when the account total looks normal.' },
   { value: 'budget_forecast', label: 'Budget Forecast', unit: 'days runway', placeholder: '7', hint: 'Alert when a key or team monthly budget is already over cap, projected to exceed it, or will run out within this many days.' },
 ]
 
@@ -364,6 +368,21 @@ const TAB_META = {
     eyebrow: 'Cost',
     title: 'Analytics',
     sub: 'Where the money went, and what routing saved.',
+  },
+  tags: {
+    eyebrow: 'Cost',
+    title: 'Feature & team costs',
+    sub: 'Spend, cache, latency, and tier mix per feature tag.',
+  },
+  savings: {
+    eyebrow: 'Report',
+    title: 'Savings report',
+    sub: 'A shareable summary of what routing saved over a window.',
+  },
+  labeling: {
+    eyebrow: 'Quality',
+    title: 'Labeling queue',
+    sub: 'Review requests and record the tier they should have used.',
   },
   replay: {
     eyebrow: 'What-if',
@@ -830,7 +849,7 @@ function AlertsTab() {
   return (
     <div>
       <p className="text-muted text-sm mb-8">
-        Get notified via webhook when cost, error rate, latency, a spend spike, or a budget forecast crosses a threshold.
+        Get notified via webhook when cost, error rate, latency, a spend spike, a per-key spend anomaly, or a budget forecast crosses a threshold.
         Works with Slack, Discord, or any HTTP endpoint.
       </p>
 
@@ -1309,8 +1328,11 @@ export default function DashboardPage() {
     ...(hasKeys ? [
       { id: 'playground', label: 'Playground' },
       { id: 'analytics', label: 'Analytics' },
+      { id: 'tags', label: 'Tags' },
+      { id: 'savings', label: 'Savings report' },
       { id: 'replay', label: 'Replay' },
       { id: 'logs', label: 'Request logs' },
+      { id: 'labeling', label: 'Labeling' },
       { id: 'alerts', label: 'Alerts' },
     ] : []),
   ]
@@ -2082,6 +2104,24 @@ export default function DashboardPage() {
             </div>
           )}
 
+          {activeTab === 'tags' && hasKeys && (
+            <div>
+              <div className="mb-4">
+                <KeySwitcher keys={keys} selectedKeyId={selectedKeyId} onChange={setSelectedKeyId} mask={maskKey} />
+              </div>
+              <TagExplorer key={`tags:${selectedKey?.id}:${refreshToken}`} apiKey={selectedKey?.key} />
+            </div>
+          )}
+
+          {activeTab === 'savings' && hasKeys && (
+            <div>
+              <div className="mb-4">
+                <KeySwitcher keys={keys} selectedKeyId={selectedKeyId} onChange={setSelectedKeyId} mask={maskKey} />
+              </div>
+              <SavingsReport key={`savings:${selectedKey?.id}:${refreshToken}`} apiKey={selectedKey?.key} />
+            </div>
+          )}
+
           {activeTab === 'replay' && hasKeys && (
             <div>
               <div className="mb-4">
@@ -2097,6 +2137,15 @@ export default function DashboardPage() {
                 <KeySwitcher keys={keys} selectedKeyId={selectedKeyId} onChange={setSelectedKeyId} mask={maskKey} />
               </div>
               <RequestLogs key={`logs:${selectedKey?.id}:${refreshToken}`} apiKey={selectedKey?.key} showTitle={false} />
+            </div>
+          )}
+
+          {activeTab === 'labeling' && hasKeys && (
+            <div>
+              <div className="mb-4">
+                <KeySwitcher keys={keys} selectedKeyId={selectedKeyId} onChange={setSelectedKeyId} mask={maskKey} />
+              </div>
+              <LabelingQueue key={`labeling:${selectedKey?.id}:${refreshToken}`} apiKey={selectedKey?.key} />
             </div>
           )}
 
