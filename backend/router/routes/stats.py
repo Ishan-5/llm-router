@@ -121,6 +121,7 @@ def get_logs(
                 "cache_hit": r.cache_hit, "cache_similarity": r.cache_similarity,
                 "fallback_used": r.fallback_used, "tokens_saved_usd": r.tokens_saved_usd,
                 "budget_capped": bool(r.budget_capped), "budget_scope": r.budget_scope,
+                "route_reason": r.route_reason,
                 "llm_difficulty_score": r.llm_difficulty_score, "llm_predicted_tier": r.llm_predicted_tier,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
             }
@@ -185,12 +186,13 @@ def export_logs_csv(
                 "fallback_used": bool(r.fallback_used),
                 "budget_capped": bool(r.budget_capped),
                 "budget_scope": r.budget_scope or "",
+                "route_reason": r.route_reason or "",
                 "tokens_saved_usd": r.tokens_saved_usd if r.tokens_saved_usd is not None else "",
                 "query": query[:500],
             })
         return _csv_response(
             "routewise-logs.csv",
-            ["id", "created_at", "team_id", "feature_tag", "tier", "intended_tier", "model_id", "difficulty_score", "cost_usd", "latency_ms", "input_tokens", "output_tokens", "cache_hit", "fallback_used", "budget_capped", "budget_scope", "tokens_saved_usd", "query"],
+            ["id", "created_at", "team_id", "feature_tag", "tier", "intended_tier", "model_id", "difficulty_score", "cost_usd", "latency_ms", "input_tokens", "output_tokens", "cache_hit", "fallback_used", "budget_capped", "budget_scope", "route_reason", "tokens_saved_usd", "query"],
             data,
         )
     finally:
@@ -213,6 +215,7 @@ def get_log_detail(log_id: int, api_key: ApiKey = Depends(require_api_key)):
             "cache_hit": r.cache_hit, "cache_similarity": r.cache_similarity,
             "fallback_used": r.fallback_used, "tokens_saved_usd": r.tokens_saved_usd,
             "budget_capped": bool(r.budget_capped), "budget_scope": r.budget_scope,
+            "route_reason": r.route_reason,
             "llm_difficulty_score": r.llm_difficulty_score, "llm_predicted_tier": r.llm_predicted_tier,
             "created_at": r.created_at.isoformat() if r.created_at else None,
         }
