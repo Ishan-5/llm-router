@@ -26,6 +26,7 @@ from router.routes.settings import router as settings_router
 from router.routes.news import router as news_router
 from router.routes.demo import router as demo_router
 from router.routes.calculator import router as calculator_router
+from router.routes.providers import router as providers_router
 from router.metrics import PrometheusMiddleware, basic_auth_ok, metrics_response, set_model_info
 from router.security import SecurityHeadersMiddleware
 
@@ -347,6 +348,7 @@ app.include_router(settings_router)
 app.include_router(news_router)
 app.include_router(demo_router)
 app.include_router(calculator_router)
+app.include_router(providers_router)
 
 
 @app.api_route("/health", methods=["GET", "HEAD"])
