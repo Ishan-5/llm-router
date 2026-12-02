@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams, Link } from 'react-router-dom'
 import { fetchCatalog, projectSavings, describeRequestError } from '../api'
 
 /**
@@ -111,6 +111,7 @@ export default function SavingsCalculator() {
   const [persona, setPersona] = useState('support-bot')
   const [queries, setQueries] = useState(PERSONAS['support-bot'].queries.join('\n'))
   const [manualMix, setManualMix] = useState({ cheap: 50, mid: 30, frontier: 20 })
+  const [fromBill, setFromBill] = useState(null)
 
   const [result, setResult] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -136,11 +137,21 @@ export default function SavingsCalculator() {
     const tin = params.get('in')
     const tout = params.get('out')
     const fm = params.get('frontier')
+    const mix = params.get('mix')
+    const bill = params.get('bill')
     if (q) { setQueries(q); setPath('prompts') }
     if (v) setRequestsPerDay(Number(v))
     if (tin) setInputTokens(Number(tin))
     if (tout) setOutputTokens(Number(tout))
     if (fm) setFrontierModel(fm)
+    if (bill) setFromBill(Number(bill) || null)
+    if (mix) {
+      const shares = mix.split(',').map(Number)
+      if (shares.length === 3 && shares.every(Number.isFinite)) {
+        setManualMix({ cheap: shares[0], mid: shares[1], frontier: shares[2] })
+        setPath('sliders')
+      }
+    }
   }, [params])
 
   useEffect(() => {
@@ -254,11 +265,23 @@ export default function SavingsCalculator() {
       <h1 className="font-display text-3xl md:text-4xl font-semibold mb-3">
         What would routing your traffic actually save you?
       </h1>
-      <p className="text-muted text-sm max-w-2xl mb-10">
+      <p className="text-muted text-sm max-w-2xl mb-4">
         Enter your own volume and token counts. The baseline is the model you already use for
         everything. This projects your bill &mdash; it does not read the public dashboard, and it
         will happily tell you the answer is zero.
       </p>
+      <Link
+        to="/bill"
+        className={`inline-flex items-center gap-2 font-mono text-[11px] text-cool border border-cool/30 bg-cool/5 rounded-full px-3.5 py-1.5 hover:border-cool/60 transition ${fromBill ? 'mb-4' : 'mb-10'}`}
+      >
+        Already have a bill? Estimate from your monthly spend →
+      </Link>
+      {fromBill ? (
+        <p className="font-mono text-[11px] text-signal mb-10">
+          Starting from your {usd(fromBill)}/month bill — volume, tokens, model and tier mix are
+          pre-filled. Adjust anything below.
+        </p>
+      ) : null}
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-8">
         {/* ---------------- inputs ---------------- */}
