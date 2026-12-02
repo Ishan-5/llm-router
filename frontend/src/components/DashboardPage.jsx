@@ -733,6 +733,8 @@ function AlertsTab() {
   const [error, setError] = useState(null)
   const [success, setSuccess] = useState(null)
   const [confirmingAlert, setConfirmingAlert] = useState(null)
+  const [testingAlert, setTestingAlert] = useState(null)
+  const [testResults, setTestResults] = useState({})
   const [history, setHistory] = useState([])
 
   useEffect(() => { loadAlerts(); loadHistory() }, [])
@@ -803,6 +805,23 @@ function AlertsTab() {
       setConfirmingAlert(null)
     } catch (e) {
       setError(describeRequestError(e))
+    }
+  }
+
+  async function handleTest(id) {
+    setTestingAlert(id)
+    setTestResults((prev) => ({ ...prev, [id]: null }))
+    try {
+      const headers = await authHeaders()
+      const res = await fetch(`${API_BASE}/alerts/${id}/test`, { method: 'POST', headers })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(body.detail || 'Test failed')
+      setTestResults((prev) => ({ ...prev, [id]: body }))
+      loadHistory()
+    } catch (e) {
+      setTestResults((prev) => ({ ...prev, [id]: { delivered: false, error: describeRequestError(e) } }))
+    } finally {
+      setTestingAlert(null)
     }
   }
 
@@ -891,13 +910,29 @@ function AlertsTab() {
                   {a.last_fired_at && (
                     <p className="font-mono text-[10px] text-signal">last fired {new Date(a.last_fired_at).toLocaleString()}</p>
                   )}
+                  {testResults[a.id] && (
+                    <p className={`font-mono text-[10px] ${testResults[a.id].delivered ? 'text-cool' : 'text-danger'}`}>
+                      {testResults[a.id].delivered
+                        ? 'test delivered'
+                        : `test failed: ${testResults[a.id].error || 'unknown error'}`}
+                    </p>
+                  )}
                 </div>
-                <button
-                  onClick={() => handleDelete(a.id)}
-                  className="font-mono text-[10px] px-3 py-1.5 rounded border border-danger/40 text-danger hover:bg-danger/10 transition shrink-0"
-                >
-                  {confirmingAlert === a.id ? 'confirm delete' : 'delete'}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => handleTest(a.id)}
+                    disabled={testingAlert === a.id}
+                    className="font-mono text-[10px] px-3 py-1.5 rounded border border-signal/40 text-signal hover:bg-signal/10 transition disabled:opacity-50"
+                  >
+                    {testingAlert === a.id ? 'testing…' : 'test'}
+                  </button>
+                  <button
+                    onClick={() => handleDelete(a.id)}
+                    className="font-mono text-[10px] px-3 py-1.5 rounded border border-danger/40 text-danger hover:bg-danger/10 transition"
+                  >
+                    {confirmingAlert === a.id ? 'confirm delete' : 'delete'}
+                  </button>
+                </div>
               </div>
             )
           })
@@ -919,6 +954,9 @@ function AlertsTab() {
                       {h.delivered ? 'delivered' : 'failed'}
                     </span>
                     <span className="font-mono text-[10px] text-muted">{type?.label || h.alert_type}</span>
+                    {h.is_test && (
+                      <span className="font-mono text-[10px] text-muted border border-line px-1.5 py-0.5 rounded-md">test</span>
+                    )}
                     <span className="font-mono text-[10px] text-muted ml-auto">
                       {h.fired_at ? new Date(h.fired_at).toLocaleString() : ''}
                     </span>
