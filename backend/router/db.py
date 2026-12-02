@@ -184,6 +184,7 @@ class AlertEvent(Base):
     delivered = Column(Boolean, default=False)
     status_code = Column(Integer, nullable=True)
     error = Column(Text, nullable=True)
+    is_test = Column(Boolean, default=False)  # manual "send test" from the dashboard
     fired_at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
@@ -238,6 +239,7 @@ _LATE_COLUMNS = (
     ("api_keys", "max_tier", "VARCHAR"),
     ("api_keys", "default_threshold", "FLOAT"),
     ("api_keys", "cache_enabled", "BOOLEAN DEFAULT TRUE"),
+    ("alert_events", "is_test", "BOOLEAN DEFAULT FALSE"),
 )
 
 _LATE_INDEXES = (
