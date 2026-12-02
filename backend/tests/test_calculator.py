@@ -94,23 +94,39 @@ def test_all_frontier_mix_saves_exactly_nothing():
     assert d["monthly_saved"] == 0.0
 
 
-def test_all_cheap_can_cost_more_than_frontier():
+def test_all_cheap_can_cost_more_than_frontier(monkeypatch):
     """Not a rounding artifact.
 
     When the cheap rung is priced above the baseline (which was the shipped
     default before the ladder was un-inverted), the endpoint must report the
     loss honestly rather than clamping the number to zero.
 
-    The inversion is now forced explicitly through tier_models so this keeps
-    testing the arithmetic, not the current default config.
+    The inversion is forced explicitly through tier_models so this keeps
+    testing the arithmetic, not the current default config. The catalog is
+    pinned too: this used to depend on two model ids that the live pricing feed
+    happened to list, so a feed refresh could turn a correct endpoint red.
     """
+    monkeypatch.setattr(
+        "router.routes.calculator.get_models",
+        lambda: {
+            "models": [
+                {"id": "pricier-cheap", "name": "Pricier cheap",
+                 "input_per_m": 10.0, "output_per_m": 30.0},
+                {"id": "mid-model", "name": "Mid",
+                 "input_per_m": 1.0, "output_per_m": 3.0},
+                {"id": "cheaper-frontier", "name": "Cheaper frontier",
+                 "input_per_m": 0.1, "output_per_m": 0.3},
+            ],
+            "source": "fallback",
+            "attribution": None,
+        },
+    )
     d = _project(
         tier_mix={"cheap": 1, "mid": 0, "frontier": 0},
-        # Force the inversion explicitly: price the "cheap" rung at the most
-        # expensive model in the catalog and set the baseline to the cheapest.
         tier_models={
-            "cheap": "gpt-6-astra",
-            "frontier": "ministral-3b",
+            "cheap": "pricier-cheap",
+            "mid": "mid-model",
+            "frontier": "cheaper-frontier",
         },
     )
     assert d["savings_pct"] < 0
