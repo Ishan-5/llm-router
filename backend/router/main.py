@@ -10,7 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, String
-from router.db import SessionLocal, RequestLog, ApiKey, AlertRule
+from router.db import SessionLocal, RequestLog, ApiKey, AlertRule, Team
+from router.budgets import key_spend, month_start, team_spend
 from router.config import ALLOWED_ORIGINS, METRICS_BASIC_PASSWORD, METRICS_BASIC_USER
 from router.openai_compat import router as openai_compat_router
 from router.routes.route import router as route_router
@@ -113,6 +114,92 @@ def _check_and_fire_alerts():
                     + (f" ({pct_above:.0f}% above baseline, threshold {rule.threshold:.0f}%)" if pct_above is not None else f" (threshold {rule.threshold:.0f}%)")
                 )
                 breached = last_hour >= trigger_limit and (avg_hourly > 0 or last_hour >= floor)
+
+            elif rule.alert_type == "budget_forecast":
+                # threshold is a runway in days. Fire when any key or team budget
+                # is already over its monthly cap, is projected to end the month
+                # over it, or will run out within that many days.
+                key_ids = [k.id for k in session.query(ApiKey.id).filter(func.cast(ApiKey.user_id, String) == rule.user_id, ApiKey.is_active == True).all()]
+                if not key_ids:
+                    continue
+                lookback = now - timedelta(days=7)
+                month = month_start(now)
+                next_month = datetime(
+                    month.year + (1 if month.month == 12 else 0),
+                    1 if month.month == 12 else month.month + 1,
+                    1,
+                )
+                days_remaining = max(0, (next_month - month).days - ((now - month).days + 1))
+
+                targets = []
+                keys = session.query(ApiKey).filter(func.cast(ApiKey.user_id, String) == rule.user_id, ApiKey.is_active == True).all()
+                for k in keys:
+                    if k.monthly_budget_usd is None:
+                        continue
+                    targets.append({
+                        "scope": "key",
+                        "name": k.name or f"key {k.id}",
+                        "budget": float(k.monthly_budget_usd),
+                        "spent": key_spend(session, k.id, month),
+                        "recent": key_spend(session, k.id, lookback),
+                    })
+                teams = session.query(Team).filter(func.cast(Team.user_id, String) == rule.user_id, Team.is_active == True).all()
+                for t in teams:
+                    if t.monthly_budget_usd is None:
+                        continue
+                    targets.append({
+                        "scope": "team",
+                        "name": t.name,
+                        "budget": float(t.monthly_budget_usd),
+                        "spent": team_spend(session, t.id, month),
+                        "recent": team_spend(session, t.id, lookback),
+                    })
+                if not targets:
+                    continue
+
+                for t in targets:
+                    t["burn"] = float(t["recent"]) / 7.0
+                    t["remaining"] = max(0.0, t["budget"] - t["spent"])
+                    t["runway"] = (t["remaining"] / t["burn"]) if t["burn"] > 0 else None
+                    t["projected"] = float(t["spent"]) + t["burn"] * days_remaining
+
+                # Report the most urgent budget: already over, then projected
+                # over, then the shortest runway.
+                def _urgency(t):
+                    return (
+                        1 if t["spent"] >= t["budget"] else 0,
+                        1 if t["projected"] > t["budget"] else 0,
+                        -(t["runway"] if t["runway"] is not None else 1e9),
+                    )
+
+                worst = max(targets, key=_urgency)
+                threshold_days = float(rule.threshold)
+                breached = (
+                    worst["spent"] >= worst["budget"]
+                    or worst["projected"] > worst["budget"]
+                    or (worst["runway"] is not None and worst["runway"] <= threshold_days)
+                )
+                label = f"{worst['scope']} '{worst['name']}'"
+                if worst["spent"] >= worst["budget"]:
+                    status = f"already used ${worst['spent']:.2f} of ${worst['budget']:.2f}"
+                elif worst["projected"] > worst["budget"]:
+                    status = f"projected ${worst['projected']:.2f} vs ${worst['budget']:.2f}"
+                else:
+                    runway_text = f"{worst['runway']:.1f}d" if worst["runway"] is not None else "unknown"
+                    status = f"runway {runway_text} at ${worst['burn']:.4f}/day"
+                payload["current_value"] = round(worst["runway"] if worst["runway"] is not None else 0.0, 1)
+                payload["scope"] = worst["scope"]
+                payload["target"] = worst["name"]
+                payload["budget_usd"] = round(worst["budget"], 6)
+                payload["spent_usd"] = round(worst["spent"], 6)
+                payload["projected_month_end_usd"] = round(worst["projected"], 6)
+                payload["daily_burn_usd"] = round(worst["burn"], 6)
+                payload["runway_days"] = round(worst["runway"], 1) if worst["runway"] is not None else None
+                payload["will_exceed_budget"] = bool(worst["projected"] > worst["budget"])
+                payload["message"] = (
+                    f"Budget forecast: {label} {status} "
+                    f"(threshold {threshold_days:.0f} days runway)"
+                )
 
             if breached:
                 try:
