@@ -4,6 +4,7 @@ import { supabase } from '../supabase'
 import { API_BASE } from '../config'
 import { describeRequestError } from '../api'
 import Confetti from './Confetti'
+import BillImporter from './BillImporter'
 
 const EXAMPLES = [
   { label: 'Quick check', query: 'What is 2+2?' },
@@ -40,9 +41,10 @@ function StepIcon({ done, active, n }) {
 }
 
 const STEP_META = [
-  { label: 'Welcome', title: 'Let’s get you routing', desc: 'Three quick steps and every query you send goes to the right model automatically.' },
+  { label: 'Welcome', title: 'Let’s get you routing', desc: 'Four quick steps and every query you send goes to the right model automatically.' },
   { label: 'API key', title: 'Create your API key', desc: 'Your key is what calls `/route`. Keep it server-side — never in client code.' },
   { label: 'First request', title: 'Make your first request', desc: 'Send a real query through the router and watch it pick the cheapest tier that works.' },
+  { label: 'Your bill', title: 'What does your bill look like?', desc: 'Paste your current monthly LLM spend and see what routing would cost instead.' },
   { label: 'Done', title: 'You’re all set', desc: 'Your key is live. Go explore.' },
 ]
 
@@ -75,7 +77,7 @@ export default function OnboardingWizard() {
       const savedKey = sessionStorage.getItem('rw_onboarding_key')
       if (savedKey) {
         setApiKey(savedKey)
-        setStep(Math.min(3, Number(sessionStorage.getItem('rw_onboarding_step')) || 1))
+        setStep(Math.min(4, Number(sessionStorage.getItem('rw_onboarding_step')) || 1))
         setPhase('ready')
         return
       }
@@ -109,8 +111,8 @@ export default function OnboardingWizard() {
   useEffect(() => { setup() }, [])
 
   function goTo(next) {
-    if (next > 3) return
-    if (next === 3) setCelebrate(true)
+    if (next > 4) return
+    if (next === 4) setCelebrate(true)
     setStep(next)
     sessionStorage.setItem('rw_onboarding_step', String(next))
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -211,7 +213,7 @@ export default function OnboardingWizard() {
   return (
     <div className="min-h-[70vh] flex items-start justify-center px-6 py-16">
       <div className="w-full max-w-2xl relative">
-        {step === 3 && <Confetti active={celebrate} />}
+        {step === 4 && <Confetti active={celebrate} />}
 
         {/* Progress */}
         <div className="mb-10">
@@ -429,7 +431,7 @@ print(result["cost_usd"])    # actual cost`}</pre>
                   onClick={() => goTo(3)}
                   className="w-full sm:w-auto text-center bg-signal text-white font-semibold text-sm px-8 py-3 rounded-full shadow-card hover:brightness-110 transition"
                 >
-                  Finish →
+                  See what you&apos;d save →
                 </button>
                 <button
                   onClick={() => navigate('/playground')}
@@ -442,6 +444,20 @@ print(result["cost_usd"])    # actual cost`}</pre>
           )}
 
           {step === 3 && (
+            <>
+              <BillImporter compact onContinue={() => goTo(4)} />
+              <div className="text-center mt-5">
+                <button
+                  onClick={() => goTo(4)}
+                  className="font-mono text-xs text-muted hover:text-primary transition"
+                >
+                  Skip for now
+                </button>
+              </div>
+            </>
+          )}
+
+          {step === 4 && (
             <>
               <div className="text-center mb-8">
                 <div className="w-16 h-16 rounded-2xl bg-signal/10 border border-signal/40 flex items-center justify-center mx-auto auth-pulse shadow-card">
