@@ -5,7 +5,7 @@ The alert is a projection, not a spend threshold, so the interesting cases are
 (b) a comfortable budget that must stay quiet.
 """
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from router.db import AlertRule, ApiKey, RequestLog, SessionLocal
 from router.main import _check_and_fire_alerts
@@ -79,6 +79,7 @@ def test_budget_forecast_fires_when_runway_is_short():
     _make_rule(user_id, threshold=7)
 
     with patch("router.main.httpx.post") as post:
+        post.return_value = MagicMock(status_code=200, is_success=True)
         _check_and_fire_alerts()
 
     payloads = _forecast_calls(post)
