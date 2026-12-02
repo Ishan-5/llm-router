@@ -1,5 +1,6 @@
 import json
 import logging
+import httpx
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, field_validator
 from router.db import SessionLocal, AlertRule, AlertEvent
@@ -118,6 +119,7 @@ def get_alert_history(limit: int = 50, user_id: str = Depends(require_user)):
                 "delivered": bool(r.delivered),
                 "status_code": r.status_code,
                 "error": r.error,
+                "is_test": bool(r.is_test),
                 "fired_at": r.fired_at.isoformat() if r.fired_at else None,
                 "payload": payload,
             })
@@ -135,6 +137,69 @@ def create_alert(req: AlertRuleRequest, user_id: str = Depends(require_user)):
         session.commit()
         session.refresh(rule)
         return {"id": rule.id, "alert_type": rule.alert_type, "threshold": rule.threshold, "webhook_url": rule.webhook_url}
+    finally:
+        session.close()
+
+
+@router.post("/alerts/{alert_id}/test")
+def test_alert(alert_id: int, user_id: str = Depends(require_user)):
+    """Send one sample payload to a rule's webhook so setup can be verified.
+
+    A test is deliberately not a real fire: it does not set last_fired_at and
+    therefore cannot swallow a genuine alert through the cooldown. It *is*
+    recorded in the history feed, marked is_test, so the delivery result is
+    still visible after the request returns.
+    """
+    session = SessionLocal()
+    try:
+        rule = (
+            session.query(AlertRule)
+            .filter(AlertRule.id == alert_id, AlertRule.user_id == user_id, AlertRule.is_active == True)
+            .first()
+        )
+        if not rule:
+            raise HTTPException(status_code=404, detail="Alert rule not found")
+        try:
+            _validate_webhook_url(rule.webhook_url)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+        now = datetime.utcnow()
+        payload = {
+            "alert_type": rule.alert_type,
+            "threshold": float(rule.threshold),
+            "current_value": float(rule.threshold),
+            "message": f"Test alert: the {rule.alert_type} rule is configured correctly.",
+            "test": True,
+        }
+        delivered = False
+        status_code = None
+        error = None
+        try:
+            resp = httpx.post(rule.webhook_url, json=payload, timeout=5, follow_redirects=False)
+            status_code = resp.status_code if isinstance(resp.status_code, int) else None
+            delivered = bool(resp.is_success) if status_code is not None else False
+            if not delivered:
+                error = f"webhook returned HTTP {status_code}" if status_code is not None else "webhook returned no status"
+        except Exception as e:
+            error = str(e)
+
+        session.add(AlertEvent(
+            rule_id=rule.id,
+            user_id=rule.user_id,
+            alert_type=rule.alert_type,
+            threshold=float(rule.threshold),
+            webhook_url=rule.webhook_url,
+            message=payload["message"],
+            payload=json.dumps(payload, default=str),
+            delivered=delivered,
+            status_code=status_code,
+            error=error,
+            is_test=True,
+            fired_at=now,
+        ))
+        session.commit()
+        return {"delivered": delivered, "status_code": status_code, "error": error}
     finally:
         session.close()
 
