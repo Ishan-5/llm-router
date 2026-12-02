@@ -164,6 +164,29 @@ class AlertRule(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class AlertEvent(Base):
+    """A record of an alert rule actually firing.
+
+    AlertRule.last_fired_at answers "when did this last fire?" but not "what did
+    it say, and did the webhook accept it?" -- and it is cleared whenever the
+    rule is deleted. Keeping an append-only event row makes the alert feed
+    auditable: every fire, the payload sent, and the delivery outcome.
+    """
+    __tablename__ = "alert_events"
+    id = Column(Integer, primary_key=True)
+    rule_id = Column(Integer, nullable=True, index=True)
+    user_id = Column(String, nullable=False, index=True)
+    alert_type = Column(String, nullable=False, index=True)
+    threshold = Column(Float, nullable=False)
+    webhook_url = Column(String, nullable=True)
+    message = Column(Text, nullable=True)
+    payload = Column(Text, nullable=True)  # JSON snapshot of the webhook body
+    delivered = Column(Boolean, default=False)
+    status_code = Column(Integer, nullable=True)
+    error = Column(Text, nullable=True)
+    fired_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
 class ModelPricing(Base):
     __tablename__ = "model_pricing"
     id = Column(Integer, primary_key=True)
