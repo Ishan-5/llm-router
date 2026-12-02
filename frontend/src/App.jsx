@@ -30,6 +30,7 @@ const EvaluatePage = lazy(() => import('./components/EvaluatePage'))
 const OnboardingWizard = lazy(() => import('./components/OnboardingWizard'))
 const Features = lazy(() => import('./components/Features'))
 const SavingsCalculator = lazy(() => import('./components/SavingsCalculator'))
+const BillImporter = lazy(() => import('./components/BillImporter'))
 const PrivacyPage = lazy(() => import('./components/PrivacyPage'))
 const TermsPage = lazy(() => import('./components/TermsPage'))
 
@@ -46,6 +47,7 @@ const TITLES = {
   '/admin': 'Routewise — Admin',
   '/reliability': 'Routewise - Calibration',
   '/calculator': 'Routewise - Savings Calculator',
+  '/bill': 'Routewise - Estimate From Your Bill',
   '/evaluate': 'Routewise — Evaluate',
   '/get-started': 'Routewise — Get Started',
   '/about': 'Routewise — About',
@@ -377,6 +379,11 @@ export default function App() {
             <Route path="/guide" element={<GuidePage />} />
             <Route path="/evaluate" element={<EvaluatePage />} />
             <Route path="/calculator" element={<SavingsCalculator />} />
+            <Route path="/bill" element={
+              <div className="max-w-4xl mx-auto px-6 py-16">
+                <BillImporter />
+              </div>
+            } />
             <Route path="/get-started" element={<OnboardingWizard />} />
             <Route path="/privacy" element={<PrivacyPage />} />
             <Route path="/terms" element={<TermsPage />} />
