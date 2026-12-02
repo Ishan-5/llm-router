@@ -1,7 +1,8 @@
+import json
 import logging
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, field_validator
-from router.db import SessionLocal, AlertRule
+from router.db import SessionLocal, AlertRule, AlertEvent
 from router.auth import require_user
 from datetime import datetime
 
@@ -80,6 +81,47 @@ def get_alerts(user_id: str = Depends(require_user)):
             }
             for r in rows
         ]
+    finally:
+        session.close()
+
+
+@router.get("/alerts/history")
+def get_alert_history(limit: int = 50, user_id: str = Depends(require_user)):
+    """Recent alert fires for this user, newest first, with delivery outcome.
+
+    This is a feed of what actually happened, independent of the rules that
+    produced it -- deleting a rule does not erase its history.
+    """
+    limit = max(1, min(limit, 200))
+    session = SessionLocal()
+    try:
+        rows = (
+            session.query(AlertEvent)
+            .filter(AlertEvent.user_id == user_id)
+            .order_by(AlertEvent.fired_at.desc())
+            .limit(limit)
+            .all()
+        )
+        events = []
+        for r in rows:
+            try:
+                payload = json.loads(r.payload) if r.payload else {}
+            except (TypeError, ValueError):
+                payload = {}
+            events.append({
+                "id": r.id,
+                "rule_id": r.rule_id,
+                "alert_type": r.alert_type,
+                "threshold": r.threshold,
+                "webhook_url": r.webhook_url,
+                "message": r.message,
+                "delivered": bool(r.delivered),
+                "status_code": r.status_code,
+                "error": r.error,
+                "fired_at": r.fired_at.isoformat() if r.fired_at else None,
+                "payload": payload,
+            })
+        return events
     finally:
         session.close()
 
