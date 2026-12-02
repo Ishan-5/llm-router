@@ -305,3 +305,76 @@ def test_live_models_still_pass_normalize():
     }
     out = _normalize(raw)
     assert len(out) == 1 and out[0]["id"] == "ministral-3b"
+
+
+# ---------------------------------------------------------------------------
+# /project/bill - onboarding "paste your bill"
+# ---------------------------------------------------------------------------
+
+def _bill(**overrides):
+    body = {"monthly_bill_usd": 1000}
+    body.update(overrides)
+    res = client.post("/project/bill", json=body)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_bill_projection_is_anchored_to_the_bill():
+    d = _bill()
+    assert d["is_estimate"] is True
+    assert d["monthly_cost_baseline"] == 1000
+    assert d["monthly_cost_routed"] < 1000
+    assert abs(d["monthly_saved"] - (d["monthly_cost_baseline"] - d["monthly_cost_routed"])) < 1e-6
+    assert abs(d["monthly_saved"] - d["monthly_cost_baseline"] * d["savings_pct"] / 100) < d["monthly_cost_baseline"] * 0.001 + 0.01
+    # No volume or token shape supplied, so both are explicitly assumed.
+    assert d["bill"]["requests_estimated"] is True
+    assert d["bill"]["tokens_assumed"] is True
+    assert d["bill"]["requests_per_month"] >= 1
+    assert any("estimated" in line.lower() for line in d["assumptions"])
+
+
+def test_bill_accepts_supplied_volume_and_tokens():
+    d = _bill(requests_per_month=25000, input_tokens=800, output_tokens=400)
+    assert d["bill"]["requests_estimated"] is False
+    assert d["bill"]["tokens_assumed"] is False
+    assert d["bill"]["requests_per_month"] == 25000
+    assert d["inputs"]["input_tokens"] == 800
+    assert d["bill"]["implied_bill_from_tokens"] > 0
+
+
+def test_bill_workload_profiles_change_the_savings():
+    simple = _bill(workload="simple")
+    complex_traffic = _bill(workload="complex")
+    assert simple["tier_mix"]["cheap"] > complex_traffic["tier_mix"]["cheap"]
+    assert simple["savings_pct"] >= complex_traffic["savings_pct"]
+    assert simple["mix_source"] == "workload"
+
+
+def test_all_frontier_bill_mix_saves_nothing():
+    d = _bill(tier_mix={"cheap": 0, "mid": 0, "frontier": 1})
+    assert d["mix_source"] == "asserted"
+    assert d["savings_pct"] == 0.0
+    assert abs(d["monthly_saved"]) < 1e-9
+
+
+def test_bill_rejects_non_positive_amount():
+    for amount in (0, -5):
+        res = client.post("/project/bill", json={"monthly_bill_usd": amount})
+        assert res.status_code == 422, amount
+
+
+def test_bill_rejects_unknown_workload():
+    res = client.post("/project/bill", json={"monthly_bill_usd": 500, "workload": "quantum"})
+    assert res.status_code == 422
+
+
+def test_bill_rejects_zero_token_shape():
+    res = client.post(
+        "/project/bill",
+        json={"monthly_bill_usd": 500, "input_tokens": 0, "output_tokens": 0},
+    )
+    assert res.status_code == 400
+
+
+def test_bill_projection_does_not_read_request_logs():
+    assert "request_logs" not in str(_bill()).lower()
