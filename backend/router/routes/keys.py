@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, timedelta
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, field_validator
-from sqlalchemy import func
+from sqlalchemy import and_, case, func
 from router.db import SessionLocal, ApiKey, Team, KeyProviderConfig, RequestLog
 from router.auth import require_user, invalidate_key_cache
 from router.key_prefs import POLICIES, TIERS
@@ -258,11 +258,64 @@ def _key_forecast(session, api_key_id: int, spent_this_month: float, budget: flo
     }
 
 
-def _serialize(record: ApiKey, session) -> dict:
+_USAGE_WINDOW_DAYS = 30
+
+
+def _usage_map(session, key_ids: list[int]) -> dict:
+    """Per-key usage in one grouped query.
+
+    A key nobody calls is a key someone forgot to revoke, so the dashboard needs
+    last-used and recent traffic without issuing a query per key.
+    """
+    if not key_ids:
+        return {}
+    since = datetime.utcnow() - timedelta(days=_USAGE_WINDOW_DAYS)
+    recent = RequestLog.created_at >= since
+    rows = (
+        session.query(
+            RequestLog.api_key_id,
+            func.max(RequestLog.created_at).label("last_used_at"),
+            func.count(RequestLog.id).label("requests_total"),
+            func.sum(case((recent, 1), else_=0)).label("requests_recent"),
+            func.sum(case((and_(recent, RequestLog.tier == "failed"), 1), else_=0)).label("errors_recent"),
+            func.sum(case((recent, RequestLog.cost_usd), else_=0.0)).label("cost_recent"),
+        )
+        .filter(RequestLog.api_key_id.in_(key_ids))
+        .group_by(RequestLog.api_key_id)
+        .all()
+    )
+    usage = {}
+    for r in rows:
+        usage[r.api_key_id] = {
+            "last_used_at": r.last_used_at,
+            "requests_total": int(r.requests_total or 0),
+            "requests_30d": int(r.requests_recent or 0),
+            "errors_30d": int(r.errors_recent or 0),
+            "cost_30d": round(float(r.cost_recent or 0.0), 6),
+        }
+    return usage
+
+
+def _serialize(record: ApiKey, session, usage: dict | None = None) -> dict:
     team = get_team(session, record.team_id)
     status = budget_status(record, session)
     spent_month = key_spend(session, record.id, month_start())
     monthly_budget = record.monthly_budget_usd
+
+    since = datetime.utcnow() - timedelta(days=_USAGE_WINDOW_DAYS)
+    u = (usage or {}).get(record.id)
+    if u is None:
+        u = _usage_map(session, [record.id]).get(record.id) or {}
+    last_used = u.get("last_used_at")
+    recent_requests = int(u.get("requests_30d", 0))
+    recent_errors = int(u.get("errors_30d", 0))
+    # A brand-new key is not "stale" just because it has no traffic yet.
+    stale = bool(
+        record.created_at
+        and record.created_at < since
+        and (last_used is None or last_used < since)
+    )
+
     return {
         "id": record.id,
         "key": record.key,
@@ -279,6 +332,16 @@ def _serialize(record: ApiKey, session) -> dict:
         "spent_this_month": round(spent_month, 6),
         "budget": status.as_dict(),
         "forecast": _key_forecast(session, record.id, spent_month, monthly_budget),
+        "usage": {
+            "last_used_at": last_used.isoformat() if last_used else None,
+            "requests_total": int(u.get("requests_total", 0)),
+            "requests_30d": recent_requests,
+            "errors_30d": recent_errors,
+            "error_rate_30d": round(recent_errors / recent_requests * 100, 1) if recent_requests else 0.0,
+            "cost_30d": round(float(u.get("cost_30d", 0.0)), 6),
+            "window_days": _USAGE_WINDOW_DAYS,
+            "stale": stale,
+        },
         "created_at": record.created_at.isoformat(),
     }
 
@@ -288,7 +351,8 @@ def get_keys(user_id: str = Depends(require_user)):
     session = SessionLocal()
     try:
         rows = session.query(ApiKey).filter(ApiKey.user_id == user_id, ApiKey.is_active == True).all()
-        return [_serialize(r, session) for r in rows]
+        usage = _usage_map(session, [r.id for r in rows])
+        return [_serialize(r, session, usage=usage) for r in rows]
     finally:
         session.close()
 
