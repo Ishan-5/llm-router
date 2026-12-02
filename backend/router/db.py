@@ -118,6 +118,7 @@ class RequestLog(Base):
     # budget_scope is one of key_daily, key_monthly, team_monthly, or NULL.
     budget_capped = Column(Boolean, nullable=True, default=False)
     budget_scope = Column(String, nullable=True)
+    route_reason = Column(Text, nullable=True)
     # quality_score is written only by the LLM judge (router/quality_judge.py).
     # quality_judged distinguishes a real judge score from "not scored yet".
     # Nothing else writes this column, so there is exactly one source of truth.
@@ -207,6 +208,7 @@ _LATE_COLUMNS = (
     ("request_logs", "feature_tag", "VARCHAR"),
     ("request_logs", "budget_capped", "BOOLEAN DEFAULT FALSE"),
     ("request_logs", "budget_scope", "VARCHAR"),
+    ("request_logs", "route_reason", "TEXT"),
     ("api_keys", "team_id", "INTEGER"),
     ("api_keys", "monthly_budget_usd", "FLOAT"),
     ("api_keys", "default_policy", "VARCHAR"),
