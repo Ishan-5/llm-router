@@ -73,6 +73,34 @@ def _events_for(user_id):
         session.close()
 
 
+def _seed_rule(user_id):
+    session = SessionLocal()
+    try:
+        rule = AlertRule(
+            user_id=user_id,
+            alert_type="daily_spend",
+            threshold=1.0,
+            webhook_url=WEBHOOK,
+            is_active=True,
+        )
+        session.add(rule)
+        session.commit()
+        session.refresh(rule)
+        return rule.id
+    finally:
+        session.close()
+
+
+def _post_test(rule_id, user_id, response):
+    app.dependency_overrides[require_user] = lambda: user_id
+    try:
+        with patch("router.routes.alerts.httpx.post") as post:
+            post.return_value = response
+            return client.post(f"/alerts/{rule_id}/test")
+    finally:
+        app.dependency_overrides.pop(require_user, None)
+
+
 def test_successful_delivery_is_recorded_as_delivered():
     user_id = _user("history-ok")
     _seed_breaching_rule(user_id)
@@ -130,3 +158,64 @@ def test_history_endpoint_returns_the_fired_alert():
     assert body[0]["status_code"] == 200
     assert "Daily spend" in body[0]["message"]
     assert body[0]["payload"]["current_value"] == 5.0
+
+
+def test_test_endpoint_delivers_and_records_a_test_event():
+    user_id = _user("history-test-ok")
+    rule_id = _seed_rule(user_id)
+
+    resp = _post_test(rule_id, user_id, MagicMock(status_code=204, is_success=True))
+
+    assert resp.status_code == 200
+    assert resp.json() == {"delivered": True, "status_code": 204, "error": None}
+
+    events = _events_for(user_id)
+    assert len(events) == 1
+    assert events[0].is_test is True
+    assert events[0].delivered is True
+    assert events[0].status_code == 204
+
+    # A manual test must not arm the cooldown on the real rule.
+    session = SessionLocal()
+    try:
+        rule = session.query(AlertRule).filter(AlertRule.id == rule_id).first()
+        assert rule.last_fired_at is None
+    finally:
+        session.close()
+
+
+def test_test_endpoint_reports_a_failed_delivery():
+    user_id = _user("history-test-fail")
+    rule_id = _seed_rule(user_id)
+
+    resp = _post_test(rule_id, user_id, MagicMock(status_code=500, is_success=False))
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "delivered": False,
+        "status_code": 500,
+        "error": "webhook returned HTTP 500",
+    }
+
+    events = _events_for(user_id)
+    assert len(events) == 1
+    assert events[0].is_test is True
+    assert events[0].delivered is False
+    assert "500" in events[0].error
+
+
+def test_test_endpoint_will_not_test_another_users_rule():
+    owner = _user("history-owner")
+    stranger = _user("history-stranger")
+    rule_id = _seed_rule(owner)
+
+    app.dependency_overrides[require_user] = lambda: stranger
+    try:
+        with patch("router.routes.alerts.httpx.post") as post:
+            resp = client.post(f"/alerts/{rule_id}/test")
+    finally:
+        app.dependency_overrides.pop(require_user, None)
+
+    assert resp.status_code == 404
+    post.assert_not_called()
+    assert _events_for(owner) == []
