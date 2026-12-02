@@ -10,6 +10,7 @@ import TeamsTab from './TeamsTab'
 import TagExplorer from './TagExplorer'
 import SavingsReport from './SavingsReport'
 import LabelingQueue from './LabelingQueue'
+import HealthPage from './HealthPage'
 
 async function authHeaders() {
   const { data: { session } } = await supabase.auth.getSession()
@@ -368,6 +369,11 @@ const TAB_META = {
     eyebrow: 'Cost',
     title: 'Analytics',
     sub: 'Where the money went, and what routing saved.',
+  },
+  health: {
+    eyebrow: 'Ops',
+    title: 'Provider health',
+    sub: 'Circuit breaker state, key pools, and every failover in one timeline.',
   },
   tags: {
     eyebrow: 'Cost',
@@ -1328,6 +1334,7 @@ export default function DashboardPage() {
     ...(hasKeys ? [
       { id: 'playground', label: 'Playground' },
       { id: 'analytics', label: 'Analytics' },
+      { id: 'health', label: 'Provider health' },
       { id: 'tags', label: 'Tags' },
       { id: 'savings', label: 'Savings report' },
       { id: 'replay', label: 'Replay' },
@@ -2101,6 +2108,15 @@ export default function DashboardPage() {
                 <KeySwitcher keys={keys} selectedKeyId={selectedKeyId} onChange={setSelectedKeyId} mask={maskKey} />
               </div>
               <CostAnalytics key={`analytics:${selectedKey?.id}:${refreshToken}`} apiKey={selectedKey?.key} />
+            </div>
+          )}
+
+          {activeTab === 'health' && hasKeys && (
+            <div>
+              <div className="mb-4">
+                <KeySwitcher keys={keys} selectedKeyId={selectedKeyId} onChange={setSelectedKeyId} mask={maskKey} />
+              </div>
+              <HealthPage key={`health:${selectedKey?.id}:${refreshToken}`} apiKey={selectedKey?.key} />
             </div>
           )}
 
