@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import {
   fetchStats, fetchConfig, fetchSettings, fetchChaosStatus,
   setSharedThreshold, getSharedThreshold,
@@ -402,13 +403,26 @@ export default function RoutingDiagram({ configVersion = 0, backendOnline = true
                 </span>
                 Difficulty-scored request routing
               </p>
-              <h1 className="font-display text-4xl sm:text-6xl md:text-7xl font-semibold leading-[1.03] tracking-tight mb-8">
+              <h1 className="font-display text-4xl sm:text-6xl md:text-7xl font-semibold leading-[1.03] tracking-tight mb-6">
                 Most queries don't need your{' '}
                 <span className="whitespace-nowrap bg-gradient-to-r from-[var(--color-signal)] to-[var(--color-cool)] bg-clip-text text-transparent">
                   most expensive
                 </span>{' '}
                 model.
               </h1>
+
+              <div className="mb-8">
+                <Link
+                  to="/pitch"
+                  className="inline-flex items-center gap-2 font-mono text-xs text-primary bg-base border border-line rounded-full px-4 py-2 hover:border-signal/50 hover:shadow-card transition-all"
+                >
+                  Why RouteWise
+                  <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <line x1="2" y1="7" x2="12" y2="7" />
+                    <polyline points="7,2 12,7 7,12" />
+                  </svg>
+                </Link>
+              </div>
 
               <ModelPicker
                 value={modelId}
