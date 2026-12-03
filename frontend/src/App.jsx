@@ -199,12 +199,6 @@ function HomePage({ configVersion, backendOnline, isDark, onNavigate }) {
               </svg>
             </Link>
             <Link
-              to="/pitch"
-              className="inline-flex items-center gap-2 font-mono text-xs text-primary bg-base border border-line rounded-full px-6 py-3 hover:border-signal/50 hover:shadow-card transition-all"
-            >
-              Why RouteWise
-            </Link>
-            <Link
               to="/models"
               className="inline-flex items-center gap-2 font-mono text-xs text-primary bg-base border border-line rounded-full px-6 py-3 hover:border-signal/50 hover:shadow-card transition-all"
             >
