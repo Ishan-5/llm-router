@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { fetchStats, describeRequestError } from '../api'
 import AnimatedCounter from './AnimatedCounter'
 import Money from './Money'
-import { savingsBreakdown } from '../productMetrics'
+import { savingsBreakdown, SAVINGS_PCT, SCORING } from '../productMetrics'
 
 const TIER_STYLES = {
   cheap: 'text-cool bg-cool/10 border-cool/30',
@@ -51,7 +51,7 @@ export default function MetricsBand() {
               <span className="w-1 h-4 rounded-full bg-signal" />
               Production metrics
             </p>
-            <h2 className="font-display text-2xl md:text-3xl font-semibold text-primary">Real savings, real data</h2>
+            <h2 className="font-display text-2xl md:text-3xl font-semibold text-primary">Live deployment traffic</h2>
           </div>
           <Link
             to="/metrics"
@@ -64,7 +64,10 @@ export default function MetricsBand() {
             </svg>
           </Link>
         </div>
-        <p className="text-sm text-muted mb-8">Every number comes from actual production traffic routed through this system.</p>
+        <p className="text-sm text-muted mb-8">
+          Live numbers from deployment traffic. The {SAVINGS_PCT}% headline is our benchmark mix
+          before cache; this is what live traffic actually saved, cache included.
+        </p>
 
         {error ? (
           <p className="font-mono text-xs text-danger">Couldn't load metrics — {error}</p>
@@ -85,7 +88,7 @@ export default function MetricsBand() {
                     <Money value={stats.total_savings_usd || 0} size="xl" className="text-signal" />
                     {savedPct > 0 && (
                       <span className="font-mono text-sm font-semibold text-signal bg-signal/10 border border-signal/20 rounded-full px-3 py-1">
-                        {savedPct}% saved
+                        {savedPct}% saved live
                       </span>
                     )}
                     {quality && (
@@ -112,11 +115,12 @@ export default function MetricsBand() {
             </div>
 
             {/* Stat overview */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
               <Stat label="Requests routed" value={<AnimatedCounter value={stats.total_requests || 0} />} />
               <Stat label="Cache hit rate" value={`${Math.round((stats.cache_hit_rate || 0) * 100)}%`} color="text-cool"
                 sub={stats.total_requests > 0 ? `${Math.round((stats.cache_hit_rate || 0) * stats.total_requests)} served from cache` : null} />
-              <Stat label="Avg latency" value={avgMs != null ? `${avgMs}ms` : '—'} color="text-signal" sub="across all tiers" />
+              <Stat label="End-to-end latency" value={avgMs != null ? `${avgMs}ms` : '—'} color="text-signal" sub="incl. provider model" />
+              <Stat label="Routing decision" value={`~${Math.round(SCORING.latencyMs)}ms`} color="text-primary" sub="before the model call" />
               <Stat label="Judge quality" value={quality || '—'} color="text-cool"
                 sub={stats.quality_judged_count > 0 ? `${stats.quality_judged_count} responses scored` : 'will appear after first response'} />
             </div>
