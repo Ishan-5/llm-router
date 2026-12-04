@@ -437,7 +437,7 @@ export default function RoutingDiagram({ configVersion = 0, backendOnline = true
                   <div className="px-5 py-3.5 bg-base">
                     <div className="flex items-baseline gap-1.5">
                       <span className="font-display text-3xl font-bold text-signal num-tabular">{savedPct}%</span>
-                      <span className="font-mono text-[10px] text-muted uppercase tracking-wide">saved</span>
+                      <span className="font-mono text-[10px] text-muted uppercase tracking-wide">saved live</span>
                     </div>
                   </div>
                   <div className="px-5 py-3.5 bg-panel/50">
