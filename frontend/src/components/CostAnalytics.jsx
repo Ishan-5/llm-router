@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { fetchAnalytics, fetchSpendInsights, downloadChargebackCsv, describeRequestError } from '../api'
 import { useTheme } from '../useTheme'
+import { SCORING } from '../productMetrics'
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, LineChart, Line, CartesianGrid,
@@ -280,7 +281,7 @@ export default function CostAnalytics({ apiKey }) {
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Stat label="Total Spent" value={`$${summary.total_cost.toFixed(4)}`} />
-        <Stat label="Savings" value={`$${summary.savings.toFixed(4)}`} sub={`${summary.savings_pct}% vs frontier`} />
+        <Stat label="Savings" value={`$${summary.savings.toFixed(4)}`} sub={`${summary.savings_pct}% vs frontier · live`} />
         <Stat label="Cache Hit Rate" value={`${summary.cache_hit_rate}%`} sub={`$${summary.cache_savings.toFixed(4)} saved`} />
         <Stat label="Fallback Rate" value={`${summary.fallback_rate}%`} />
       </div>
@@ -422,6 +423,12 @@ export default function CostAnalytics({ apiKey }) {
                   </div>
                 ))}
               </div>
+              <p className="font-mono text-[10px] text-muted mt-4 leading-relaxed">
+                Provider wall-clock time, cache hits excluded. Routing adds
+                ~{Math.round(SCORING.latencyMs)}ms before the model call; bars
+                include queueing and 429 backoff, so a slower tier is not a
+                worse-quality tier.
+              </p>
             </div>
           </Section>
         )}
