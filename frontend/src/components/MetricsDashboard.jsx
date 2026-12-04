@@ -3,7 +3,14 @@ import { PieChart, Pie, Cell, BarChart, Bar, LineChart, Line, XAxis, YAxis, Tool
 import { fetchStats, fetchCompare, describeRequestError } from '../api'
 import Money from './Money'
 import AnimatedCounter from './AnimatedCounter'
-import { TIER_ORDER as CORE_TIER_ORDER, savingsBreakdown } from '../productMetrics'
+import {
+  TIER_ORDER as CORE_TIER_ORDER,
+  TIERS,
+  SCORING,
+  EMMA_EVAL,
+  SAVINGS_PCT,
+  savingsBreakdown,
+} from '../productMetrics'
 
 // Core routing tiers plus the two tiers that exist outside the routing decision
 // (web search, and the cross-provider last resort). Anything else the backend
@@ -89,6 +96,12 @@ export default function MetricsDashboard({ isDark, backendOnline = true }) {
 
   const avgLatency = Math.round(stats.avg_latency_ms || 0)
 
+  // A fallback is a served request. Only rows logged as tier "failed" were
+  // actually dropped, so the trust badge must read from the same signal as the
+  // success rate rather than claiming zero unconditionally.
+  const failedCount = stats.failed_count || 0
+  const fallbackCount = stats.fallback_count || 0
+
   // Driven by whatever the backend actually logged, not by a hardcoded tier
   // list. The list was missing 'gemini' (a real tier -- routes/route.py logs it
   // when the cross-provider fallback fires) and 'failed', so the breakdown
@@ -144,7 +157,7 @@ export default function MetricsDashboard({ isDark, backendOnline = true }) {
       <div className="bg-panel border border-line rounded-xl p-6 md:p-8 mb-6">
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
           <div>
-            <p className="font-mono text-[10px] text-muted uppercase tracking-wide mb-2">Total saved vs. all-frontier</p>
+            <p className="font-mono text-[10px] text-muted uppercase tracking-wide mb-2">Total saved vs. all-frontier · live</p>
             <div className="flex items-baseline gap-3">
               <Money value={stats.total_savings_usd || 0} size="xl" className="text-signal" />
               {savedPct > 0 && (
@@ -160,6 +173,10 @@ export default function MetricsDashboard({ isDark, backendOnline = true }) {
             </div>
             <p className="font-mono text-xs text-muted mt-2">
               ${stats.total_actual_cost?.toFixed(4)} actual vs. ${stats.total_hypothetical_cost?.toFixed(4)} if all frontier
+            </p>
+            <p className="font-mono text-[10px] text-muted/80 mt-1">
+              Live deployment traffic, cache included. The {SAVINGS_PCT}% headline is our
+              benchmark mix before cache, so the two are not the same measurement.
             </p>
           </div>
           <div className="flex gap-6 md:gap-8">
@@ -189,7 +206,7 @@ export default function MetricsDashboard({ isDark, backendOnline = true }) {
               <div className="flex items-baseline gap-3 mb-2">
                 <span className="font-display text-4xl font-bold text-cool">{stats.labeling.agreement_pct ?? '—'}%</span>
                 <span className="font-mono text-[10px] text-muted">
-                  agreement between the router&apos;s difficulty score and an independent LLM judge
+                  live label agreement between the router&apos;s tier and an independent LLM judge
                 </span>
               </div>
               <div className="h-2 rounded-full bg-surface border border-line overflow-hidden">
@@ -198,6 +215,8 @@ export default function MetricsDashboard({ isDark, backendOnline = true }) {
               </div>
               <p className="font-mono text-[10px] text-muted mt-3">
                 Mean absolute error in difficulty score: {stats.labeling.mae ?? '—'}
+                {' · '}
+                held-out exact-tier accuracy is {EMMA_EVAL.tierAccuracyPct}%, a different test.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -219,7 +238,7 @@ export default function MetricsDashboard({ isDark, backendOnline = true }) {
       )}
 
       {/* stat cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-10">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-10">
         <StatBox
           label="Requests routed"
           value={stats.total_requests}
@@ -234,11 +253,18 @@ export default function MetricsDashboard({ isDark, backendOnline = true }) {
           sub={stats.total_requests > 0 ? `${Math.round((stats.cache_hit_rate || 0) * stats.total_requests)} served from cache` : null}
         />
         <StatBox
-          label="Avg latency"
+          label="Routing decision"
+          value={`~${Math.round(SCORING.latencyMs)}ms`}
+          icon={<PathIcon />}
+          color="primary"
+          sub="before the model call"
+        />
+        <StatBox
+          label="End-to-end latency"
           value={`${avgLatency}ms`}
           icon={<SpeedIcon />}
           color="signal"
-          sub="across all tiers"
+          sub="incl. provider model call"
         />
         <StatBox
           label="Success rate"
@@ -408,15 +434,21 @@ export default function MetricsDashboard({ isDark, backendOnline = true }) {
         {/* Latency by tier */}
         <div className="bg-panel border border-line rounded-xl p-5">
           <h3 className="font-mono text-[10px] text-muted uppercase tracking-wide mb-1">Avg model-call latency by tier</h3>
-          <p className="font-mono text-[10px] text-muted/80 mb-4">
-            Cache hits excluded. Wall-clock provider time including queueing and
-            429 backoff &mdash; not a measure of answer quality, so a lower bar
-            here does not mean a worse tier.
+          <p className="font-mono text-[10px] text-muted mb-4">
+            Provider wall-clock time per tier, cache hits excluded. Routing adds
+            ~{Math.round(SCORING.latencyMs)}ms before any model call. Bars include
+            queueing and 429 backoff, so Groq&apos;s cheap tier can be slower than the
+            frontier tier &mdash; this is not a measure of answer quality and a lower
+            bar does not mean a worse tier.
           </p>
           {Object.keys(stats.avg_latency_by_tier || {}).length > 0 ? (
             <ResponsiveContainer width="100%" height={200}>
               <BarChart
-                data={TIER_ORDER.filter((t) => stats.avg_latency_by_tier?.[t] != null).map((t) => ({ name: TIER_LABELS[t] || t, value: Math.round(stats.avg_latency_by_tier[t]), color: p[t] }))}
+                data={TIER_ORDER.filter((t) => stats.avg_latency_by_tier?.[t] != null).map((t) => ({
+                  name: TIERS[t]?.provider ? `${TIER_LABELS[t] || t} · ${TIERS[t].provider}` : (TIER_LABELS[t] || t),
+                  value: Math.round(stats.avg_latency_by_tier[t]),
+                  color: p[t],
+                }))}
                 layout="vertical" margin={{ left: 0 }}
               >
                 <CartesianGrid stroke={p.line} horizontal={false} />
@@ -472,9 +504,17 @@ export default function MetricsDashboard({ isDark, backendOnline = true }) {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <TrustBadge
           icon={<ShieldCheckIcon />}
-          title="Zero dropped requests"
-          desc="Auto-fallback steps in before any tier fails."
-          color="cool"
+          title={
+            failedCount === 0
+              ? (fallbackCount > 0 ? `${fallbackCount} recovered by fallback` : 'No request dropped')
+              : `${failedCount} failed after every tier`
+          }
+          desc={
+            failedCount === 0
+              ? 'Fallback steps in before any tier can drop a request.'
+              : `${fallbackCount} served by fallback; the rest were logged as failed.`
+          }
+          color={failedCount === 0 ? 'cool' : 'signal'}
         />
         <TrustBadge
           icon={<CacheIcon />}
