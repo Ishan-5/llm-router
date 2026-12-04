@@ -134,7 +134,7 @@ export default function SavingsReport({ apiKey }) {
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <Stat label="Saved" value={`$${summary.savings_usd.toFixed(2)}`} sub={`${summary.savings_pct}% vs frontier`} tone="text-cool" />
+            <Stat label="Saved" value={`$${summary.savings_usd.toFixed(2)}`} sub={`${summary.savings_pct}% vs frontier · your traffic`} tone="text-cool" />
             <Stat label="Actual spend" value={`$${summary.cost_usd.toFixed(2)}`} sub={`${summary.requests.toLocaleString()} requests`} />
             <Stat label="Frontier equivalent" value={`$${summary.hypothetical_frontier_usd.toFixed(2)}`} sub="same tokens" />
             <Stat label="Cache hit rate" value={`${summary.cache_hit_rate_pct}%`} sub={`$${summary.cache_savings_usd.toFixed(2)} cache savings`} />
@@ -144,7 +144,7 @@ export default function SavingsReport({ apiKey }) {
             <Stat label="Downgraded" value={`${data.downgrade_rate_pct}%`} sub={`${data.downgraded_requests} requests`} />
             <Stat label="Fallbacks" value={`${summary.fallback_rate_pct}%`} sub="provider failover" />
             <Stat label="Budget-capped" value={summary.budget_capped} sub="requests routed cheap by cap" />
-            <Stat label="Avg latency" value={`${Math.round(summary.avg_latency_ms)}ms`} sub="across all tiers" />
+            <Stat label="End-to-end latency" value={`${Math.round(summary.avg_latency_ms)}ms`} sub="incl. provider model" />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
