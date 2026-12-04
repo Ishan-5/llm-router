@@ -27,7 +27,7 @@ const FEATURES = [
       </svg>
     ),
     title: 'Auto-fallback',
-    body: 'If a tier fails or rate-limits, the router steps down to the next tier automatically. No dropped requests.',
+    body: 'If a tier fails or rate-limits, the router steps down to the next tier automatically before the request fails.',
   },
   {
     icon: (
