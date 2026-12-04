@@ -290,6 +290,89 @@ def test_latency_by_tier_excludes_cache_hits():
     assert "not a measure of answer quality" in dash
 
 
+def _component(rel: str) -> str:
+    return (REPO / "frontend" / "src" / rel).read_text(encoding="utf-8")
+
+
+def test_live_savings_are_labelled_apart_from_the_benchmark_headline():
+    """50% is the benchmark mix before cache. Live stats include cache and vary
+    by account, so they are a different measurement. The site used to show 50%
+    on the login page and 70%+ on live panels without saying why.
+
+    Every live savings surface must say the figure includes cache, and the
+    landing band must name the benchmark headline it differs from.
+    """
+    for rel in ("components/MetricsBand.jsx", "components/LiveStatsStrip.jsx",
+                "components/MetricsDashboard.jsx"):
+        text = _component(rel)
+        assert "cache included" in text, (
+            f"{rel} shows a live saving without saying it includes cache, so it "
+            f"reads as a contradiction of the benchmark headline"
+        )
+    band = _component("components/MetricsBand.jsx")
+    assert "SAVINGS_PCT" in band and "benchmark mix" in band, (
+        "the landing band must name the 50% benchmark instead of presenting the "
+        "live number as the same thing"
+    )
+    live = _component("components/LiveStatsStrip.jsx")
+    assert "% live" in live, "the live saving must be labelled live, not left bare"
+    routing = _component("components/RoutingDiagram.jsx")
+    assert "saved live" in routing
+
+
+def test_routing_overhead_is_separate_from_provider_latency():
+    """~17 ms is the routing decision. The multi-second figure is the provider
+    call. Showing the second as a hero stat next to the first made them look
+    like the same measurement."""
+    dash = _component("components/MetricsDashboard.jsx")
+    assert "Routing decision" in dash and "SCORING.latencyMs" in dash
+    assert "End-to-end latency" in dash, "the provider figure must be named as end-to-end"
+    live = _component("components/LiveStatsStrip.jsx")
+    assert "Routing decision" in live and "SCORING.latencyMs" in live
+    assert "End-to-end latency" in live
+    band = _component("components/MetricsBand.jsx")
+    assert "Routing decision" in band and "End-to-end latency" in band
+
+
+def test_dropped_request_claim_matches_the_success_rate():
+    """The dashboard claimed "Zero dropped requests" while the same page showed
+    a success rate below 100% and a non-zero failed count. A fallback is a
+    served request; only tier == "failed" is a drop."""
+    dash = _component("components/MetricsDashboard.jsx")
+    assert "Zero dropped requests" not in dash, (
+        "the dropped-request badge must not be unconditional"
+    )
+    assert "failedCount === 0" in dash and "failed_count" in dash, (
+        "the trust badge must read the same failed_count as the success rate"
+    )
+    features = _component("components/Features.jsx")
+    assert "No dropped requests" not in features, (
+        "an absolute 'no requests dropped' claim is false whenever a request fails"
+    )
+
+
+def test_held_out_accuracy_and_live_label_agreement_are_not_conflated():
+    """77.5% is held-out exact-tier accuracy. The live panel's 86.7% is
+    agreement between the router tier and an LLM judge on labeled queries. They
+    are different tests and must not share a label."""
+    auth = _component("components/AuthPage.jsx")
+    assert "Held-out tier accuracy" in auth
+    dash = _component("components/MetricsDashboard.jsx")
+    assert "live label agreement" in dash
+    assert "held-out exact-tier accuracy" in dash
+    assert "EMMA_EVAL.tierAccuracyPct" in dash, (
+        "the live agreement panel must state the held-out number it is not"
+    )
+
+
+def test_policy_savings_are_labelled_as_account_traffic():
+    """The policy cards quote 38-61% from the user's own replayed logs, which is
+    not the 50% benchmark. Say which is which."""
+    pol = _component("components/PolicyAnalytics.jsx")
+    assert "your logs" in pol, "per-policy savings must be labelled as the user's traffic"
+    assert "benchmark mix" in pol, "the page must state the headline it is not measuring"
+
+
 def test_mode_comparison_states_its_own_baseline():
     """The mode rows quote 65% while the headline quotes 77%. Both are right --
     different window, and the rows exclude cache. Say so, or it reads as a bug."""
