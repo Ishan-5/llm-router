@@ -115,6 +115,12 @@ function mixSavings(mix) {
 
 export const SAVINGS_EXACT_PCT = round1(mixSavings(MEASURED_TRAFFIC_MIX)) // 49.0
 export const SAVINGS_PCT = 50 // the only savings figure allowed in marketing copy
+//
+// Live dashboards report a different, account-specific number:
+// stats.savings_pct includes cache savings in its baseline and runs higher on
+// deployment traffic. That is a useful operating figure, not the headline.
+// Never present it as "the" saving, and never compare it to SAVINGS_PCT without
+// saying the live figure includes cache.
 
 // Two-tier saving at a given share of genuinely hard questions. Hard goes to
 // frontier, everything else to cheap -- no mid tier. See the note on
