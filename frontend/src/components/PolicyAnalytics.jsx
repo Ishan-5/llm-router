@@ -4,7 +4,7 @@ import {
 } from 'recharts'
 import { fetchPolicyAnalytics, describeRequestError } from '../api'
 import { MODEL_LIST } from '../models'
-import { DATASETS } from '../productMetrics'
+import { DATASETS, SAVINGS_PCT } from '../productMetrics'
 
 const TIER_COLORS = { cheap: '#3FB8AF', mid: '#FF9F1C', frontier: '#E85D5D' }
 const TIER_TEXT = { cheap: 'text-cool', mid: 'text-signal', frontier: 'text-danger' }
@@ -87,7 +87,7 @@ function ModelCard({ model, isDark }) {
           <p className="font-mono text-sm font-semibold text-primary">{money(model.cost_per_request)}</p>
         </div>
         <div className="bg-surface border border-line rounded-lg px-3 py-2">
-          <p className="font-mono text-[9px] text-muted uppercase tracking-wide">Saved vs frontier</p>
+          <p className="font-mono text-[9px] text-muted uppercase tracking-wide">Saved vs frontier · your logs</p>
           <p className="font-mono text-sm font-semibold text-cool">{model.savings_pct}%</p>
         </div>
       </div>
@@ -216,7 +216,8 @@ export default function PolicyAnalytics({ isDark }) {
       {available.length > 0 && (
         <>
           <p className="font-mono text-[10px] text-muted mb-4 leading-relaxed">
-            {data.caveat}
+            {data.caveat} Savings on this page are your own logs with cache excluded &mdash; the{' '}
+            {SAVINGS_PCT}% headline is measured on our benchmark mix before cache.
           </p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
             {models.map((m) => (
