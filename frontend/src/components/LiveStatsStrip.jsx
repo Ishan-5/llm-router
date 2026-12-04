@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { fetchStats } from '../api'
 import AnimatedCounter from './AnimatedCounter'
+import { SCORING } from '../productMetrics'
 
 function Money({ value, size = 'lg' }) {
   const [int, dec] = (value ?? 0).toFixed(4).split('.')
@@ -76,7 +77,7 @@ export default function LiveStatsStrip() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
           <Cell
             label="Requests routed"
             node={stats == null ? <Skel /> : <AnimatedCounter value={stats.total_requests || 0} />}
@@ -85,7 +86,7 @@ export default function LiveStatsStrip() {
           <Cell
             label="Total saved"
             node={stats == null ? <Skel /> : <Money value={stats.total_savings_usd || 0} />}
-            sub={savedPct > 0 ? `${savedPct}% vs frontier` : 'vs all-frontier'}
+            sub={savedPct > 0 ? `${savedPct}% live · cache included` : 'vs all-frontier'}
             color="text-signal"
           />
           <Cell
@@ -95,9 +96,14 @@ export default function LiveStatsStrip() {
             color="text-cool"
           />
           <Cell
-            label="Avg latency"
+            label="End-to-end latency"
             node={stats == null ? <Skel /> : avgMs != null ? `${avgMs}ms` : '—'}
-            sub={stats ? 'across all tiers' : null}
+            sub={stats ? 'incl. provider model' : null}
+          />
+          <Cell
+            label="Routing decision"
+            node={`~${Math.round(SCORING.latencyMs)}ms`}
+            sub="before the model call"
           />
           <Cell
             label="Judge quality"
