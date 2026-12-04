@@ -280,9 +280,9 @@ export default function AuthPage() {
 
         <div className="relative grid grid-cols-3 gap-4 border-t border-white/10 pt-6 mt-12">
           {[
-            { value: `${EMMA_EVAL.tierAccuracyPct}%`, label: 'Tier accuracy' },
+            { value: `${EMMA_EVAL.tierAccuracyPct}%`, label: 'Held-out tier accuracy' },
             { value: `${SAVINGS_PCT}%`, label: 'Cheaper', accent: true },
-            { value: `~${Math.round(SCORING.latencyMs)}ms`, label: 'Per decision' },
+            { value: `~${Math.round(SCORING.latencyMs)}ms`, label: 'Routing decision' },
           ].map((s) => (
             <div key={s.label}>
               <p className={`font-display text-2xl font-semibold ${s.accent ? 'text-signal' : 'text-white'}`}>{s.value}</p>
