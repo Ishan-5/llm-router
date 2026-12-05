@@ -121,6 +121,68 @@ OpenAI-compatible path exposes the same block as
 `response["x-routewise-budget"]` and via `x-routewise-budget-*` headers, so a
 client that logs headers still sees why a cheaper model answered.
 
+## Explain a route first
+
+`explain()` runs the same score, policy and threshold as `ask()` but stops
+before any provider call: no tokens spent, no cache read or write, no log row.
+It returns the score, the chosen tier, both cuts, the boundary that decided it
+and a plain-language summary.
+
+```python
+plan = client.explain("design a distributed rate limiter")
+print(plan["summary"])
+print(plan["tier"], plan["difficulty_score"], plan["boundary"])
+
+# the same options as ask()
+plan = client.explain("I want a refund", model="lisa", threshold=2)
+```
+
+## Feedback and human labels
+
+Thumbs up/down and the "which tier should this have used?" label are separate,
+so you can review the routing without judging the answer.
+
+```python
+result = client.ask("summarize this contract")
+client.feedback(result["request_log_id"], "down", reason="missed the cap")
+client.label(result["request_log_id"], "frontier")   # None clears it
+
+# down-voted and unlabeled rows float to the top
+queue = client.get_labeling_queue(limit=25)
+print(queue["stats"], queue["items"][0]["query"])
+```
+
+## Insights, evaluation and export
+
+```python
+# score queries with no provider call and no key
+client.evaluate(["what is 2+2", "design a rate limiter"])
+
+# what did routing save over a window?
+client.get_savings_report(days=30)
+
+# why did spend move? current window vs the previous one
+client.get_spend_insights(window_hours=24)
+
+# spend by feature tag, per-policy replay, calibration and tier reliability
+client.get_tag_analytics(days=30)
+client.get_policy_analytics()
+client.get_reliability()
+
+# threshold recompute and policy replay, both estimates
+client.get_compare()
+client.get_calibrate()
+client.simulate(source="queries", queries=["a", "b"], policy="3tier")
+
+# provider circuit-breaker and key-pool state
+client.get_provider_health()
+client.get_provider_timeline(limit=50, hours=24)
+
+# CSV for a spreadsheet or finance
+open("logs.csv", "w").write(client.export_logs_csv(limit=1000))
+open("chargeback.csv", "w").write(client.export_chargeback_csv(days=30))
+```
+
 ## All methods
 
 ```python
@@ -129,6 +191,12 @@ client.ask("query")                          # auto-route by difficulty
 client.ask("query", override_tier="frontier") # force a specific tier
 client.ask("query", model="lisa")             # use the 3-tier support policy
 client.ask("query", user_api_keys={"frontier": "sk-..."})  # per-request key override
+client.explain("query")                      # same score, no provider call
+
+# feedback and review
+client.feedback(log_id, "up|down", reason=None, expected_tier=None)
+client.label(log_id, "cheap|mid|frontier|None")
+client.get_labeling_queue(limit=25)
 
 # spend tags -- grouped per team in the dashboard
 client.ask("query", team="growth", feature="onboarding")
@@ -142,15 +210,38 @@ client.get_models()     # list available models + policies (cuts, tiers, evals)
 client.get_providers()  # list all supported providers + models
 client.reset()          # revert all tiers to defaults, clears in-memory keys
 
-# stats
+# logs and analytics
 client.stats()          # total requests, cost saved, tier distribution, etc.
+client.get_logs(limit=50, team=None, feature=None, tier=None,
+                cache_hit=None, budget_capped=None, query=None)
+client.get_log_detail(log_id)
+client.get_analytics()
+client.get_savings_report(days=30)
+client.get_spend_insights(window_hours=24)
+client.get_tag_analytics(days=30)
+client.get_policy_analytics()
+client.get_reliability()
+client.get_compare()
+client.get_calibrate()
+
+# evaluation and export
+client.evaluate(["query"])
+client.simulate(source="logs|queries", limit=100, queries=None,
+                policy="generic|2tier|3tier", threshold=1.0, max_tier=None)
+client.export_logs_csv(limit=1000)
+client.export_chargeback_csv(days=30)
+
+# provider health
+client.get_provider_health()
+client.get_provider_timeline(limit=50, hours=24)
 ```
 
 ## Supported providers
 
 ```python
 providers = client.get_providers()
-# returns: groq, openai, anthropic, gemini, deepseek, perplexity, mistral, xai, ollama
+# returns: groq, openrouter, openai, anthropic, gemini, deepseek, perplexity,
+#          mistral, xai, ollama
 # each with a list of known models + "custom" option
 ```
 
