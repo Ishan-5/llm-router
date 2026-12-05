@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-487%20passing-brightgreen" />
+  <img src="https://img.shields.io/badge/tests-514%20passing-brightgreen" />
   <img src="https://img.shields.io/pypi/v/routewise" />
   <img src="https://img.shields.io/npm/v/routewise" />
   <img src="https://img.shields.io/github/actions/workflow/status/Ishan-5/llm-router/ci.yml" />
@@ -468,7 +468,7 @@ and are returned in every `/route` response so the frontend diagram can show liv
 | ⚖️ Load balancing | Round-robin across multiple keys per tier · per-key 429 cooldown |
 | 🎨 Frontend | React · Vite · Tailwind · Recharts · react-markdown + rehype-highlight |
 | 🚢 Deployment | Docker · Render (backend) · Vercel (frontend) · PyPI (SDK) |
-| ✅ Testing | pytest (420 tests) · node:test (67 CLI tests) · 487 total · GitHub Actions CI |
+| ✅ Testing | pytest (435 tests) · node:test (79 CLI tests) · 514 total · GitHub Actions CI |
 
 ---
 
@@ -1051,6 +1051,16 @@ client.stats()          # requests, cost saved, tier distribution
 client = RouteWiseClient(api_key="rw_your_key", team="growth", feature="onboarding")
 client.ask("query", team="support")     # per-call tag beats the client default
 client.get_teams()                      # spend per team, most expensive first
+
+# Explain first, then review and export
+client.explain("query")                 # same score, no provider call
+client.feedback(log_id, "down", reason="wrong tier", expected_tier="mid")
+client.label(log_id, "frontier")         # None clears the label
+client.get_savings_report(days=30)
+client.get_spend_insights(window_hours=24)
+client.get_reliability()
+client.get_provider_health()
+client.export_logs_csv(limit=1000)
 ```
 
 ---
@@ -1091,6 +1101,11 @@ markup stripped with **zero ANSI codes** (`--no-color` / `NO_COLOR` forces plain
 | `doctor` | End-to-end self-check: config → backend → providers → live ask |
 | `evaluate "<q>"` | Difficulty score + routing per mode (works without a key) |
 | `pricing` / `providers` / `config` | Model price list · provider catalog · effective config |
+
+| `savings` / `insights` / `tags` | Savings snapshot, spend drivers, spend by feature tag |
+| `explain` / `simulate` / `reliability` | Route explanation, policy replay, calibration + tier reliability |
+| `health` / `timeline` | Circuit-breaker state, recent transitions and failovers |
+| `label` / `queue` / `export` | Human tier labels, review queue, CSV exports |
 
 Keys never enter shell history (`login` masks the paste), and BYOM keys live only in your
 local config file — never on the server. Full command reference: [cli/README](./cli/README.md).
@@ -1429,7 +1444,7 @@ llm-router/
 │
 ├── cli/
 │   ├── src/                      # routewise npm CLI: ask, stream, chat, stats, byom, doctor, login
-│   ├── test/                     # node:test suite (67 tests)
+│   ├── test/                     # node:test suite (79 tests)
 │   └── package.json
 │
 ├── sdk/
