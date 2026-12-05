@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 import {
@@ -26,10 +26,20 @@ import {
   money,
   num,
   printAnalytics,
+  printExplain,
   printLogRow,
+  printPolicies,
   printPricing,
+  printProviderHealth,
   printProviders,
+  printQueue,
+  printReliability,
+  printSavings,
+  printSimulation,
+  printSpendInsights,
   printStats,
+  printTags,
+  printTimeline,
   str,
 } from "./output.js";
 import { startRepl } from "./repl.js";
@@ -65,8 +75,21 @@ Usage:
   routewise logs [--limit N]         recent request log lines
   routewise log <id>                 full detail (incl. response) for one log entry
   routewise analytics                cost analytics + daily breakdown
+  routewise savings [--days N]       shareable savings snapshot (default 30)
+  routewise insights                 why spend moved vs the previous window
+  routewise tags [--days N]          spend and routing mix by feature tag
+  routewise reliability              calibration, MAE/ECE and per-tier reliability
+  routewise policy-analytics         replay traffic through emma/lisa/kate
+  routewise simulate "<q>"           replay queries through a policy (no LLM call)
+  routewise explain "<query>"        score + chosen tier with no provider call
   routewise compare | calibrate      threshold-vs-cost recommendations (JSON)
-  routewise feedback <log_id> <up|down> [reason]   submit thumbs up/down
+  routewise feedback <log_id> <up|down> [reason] [--expected-tier T]  submit thumbs up/down
+  routewise label <log_id> <tier|none>   record the tier a person expected
+  routewise queue [--limit N]        requests worth reviewing (labels/feedback)
+  routewise health                   live circuit-breaker + key-pool state
+  routewise timeline [--hours N]     recent circuit transitions and failovers
+  routewise export logs [--out f]    filtered request logs as CSV
+  routewise export chargeback [--days N] [--out f]   spend by team/tag/key as CSV
   routewise pricing                  model price list
   routewise providers                supported providers + models
   routewise config                   show current config
@@ -98,6 +121,16 @@ Flags (on ask/stream/chat):
   --key <key>                 use an API key for this call only
   --team <name>               spend tag: who is paying (saved via config set-team)
   --feature <name>            spend tag: which feature (saved via config set-feature)
+
+Log and export filters:
+  --limit N                   rows to return (server caps apply)
+  --team <name>               filter by team tag
+  --feature <name>            filter by feature tag
+  --tier cheap|mid|frontier   filter by routed tier
+  --cache-hit | --no-cache-hit    filter cache hits
+  --budget-capped | --no-budget-capped   filter budget downgrades
+  --query <text>              substring search on the query
+  --out <file>                write CSV to a file instead of stdout
 
 Bring your own model (saved once locally, auto-applied to every ask/stream).
 Add one, two, or all three tiers — tiers you don't configure use the defaults:
@@ -743,9 +776,59 @@ async function cmdStats(client: RouteWiseClient, flags: ParsedArgs["flags"]): Pr
   console.log(printStats(res).join("\n"));
 }
 
+function positiveInt(raw: string | null, fallback: number, max: number): number {
+  if (!raw) {
+    return fallback;
+  }
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, max) : fallback;
+}
+
+function daysFrom(flags: ParsedArgs["flags"], fallback = 30): number {
+  const raw = flagValue(flags, "days");
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? Math.min(Math.max(n, 1), 365) : fallback;
+}
+
+function hoursFrom(flags: ParsedArgs["flags"], fallback = 24): number {
+  const raw = flagValue(flags, "hours");
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? Math.min(Math.max(n, 1), 168) : fallback;
+}
+
+function logFiltersFrom(flags: ParsedArgs["flags"]): {
+  team?: string;
+  feature?: string;
+  tier?: "cheap" | "mid" | "frontier";
+  cacheHit?: boolean;
+  budgetCapped?: boolean;
+  query?: string;
+} {
+  const tierRaw = flagValue(flags, "tier");
+  const tier = validTier(tierRaw);
+  if (tierRaw && !tier) {
+    throw new Error("--tier must be cheap, mid, or frontier");
+  }
+  const filters: ReturnType<typeof logFiltersFrom> = {};
+  const team = flagValue(flags, "team");
+  const feature = flagValue(flags, "feature");
+  const query = flagValue(flags, "query");
+  if (team) filters.team = team;
+  if (feature) filters.feature = feature;
+  if (tier) filters.tier = tier;
+  if (flagBool(flags, "cache-hit")) filters.cacheHit = true;
+  if (flagBool(flags, "no-cache-hit")) filters.cacheHit = false;
+  if (flagBool(flags, "budget-capped")) filters.budgetCapped = true;
+  if (flagBool(flags, "no-budget-capped")) filters.budgetCapped = false;
+  if (query) filters.query = query;
+  return filters;
+}
+
 async function cmdLogs(client: RouteWiseClient, flags: ParsedArgs["flags"]): Promise<void> {
   requireKey(client);
-  const rows = await client.logs(limitFrom(flags, 50));
+  const rows = await client.logs({ ...logFiltersFrom(flags), limit: limitFrom(flags, 50) });
   if (flagBool(flags, "json")) {
     printJson(rows);
     return;
@@ -855,15 +938,210 @@ async function cmdFeedback(client: RouteWiseClient, flags: ParsedArgs["flags"], 
   const id = Number(positionals[0]);
   const fb = positionals[1];
   if (!Number.isInteger(id) || id <= 0 || (fb !== "up" && fb !== "down")) {
-    throw new Error("Usage: routewise feedback <log_id> <up|down> [reason]");
+    throw new Error("Usage: routewise feedback <log_id> <up|down> [reason] [--expected-tier T]");
   }
   const reason = positionals.slice(2).join(" ") || undefined;
-  const res = await client.feedback(id, fb, reason);
+  const expectedRaw = flagValue(flags, "expected-tier");
+  const expectedTier = validTier(expectedRaw);
+  if (expectedRaw && !expectedTier) {
+    throw new Error("--expected-tier must be cheap, mid, or frontier");
+  }
+  const res = await client.feedback(id, fb, reason, expectedTier ?? undefined);
   if (flagBool(flags, "json")) {
     printJson(res);
     return;
   }
-  console.log(`Saved ${fb} feedback for log ${id}.`);
+  const label = expectedTier ? ` (expected ${expectedTier})` : "";
+  console.log(`Saved ${fb} feedback for log ${id}${label}.`);
+}
+
+async function cmdLabel(client: RouteWiseClient, flags: ParsedArgs["flags"], positionals: string[]): Promise<void> {
+  requireKey(client);
+  const id = Number(positionals[0]);
+  const raw = (positionals[1] ?? "").toLowerCase();
+  if (!Number.isInteger(id) || id <= 0 || !raw) {
+    throw new Error("Usage: routewise label <log_id> <cheap|mid|frontier|none>");
+  }
+  let expectedTier: "cheap" | "mid" | "frontier" | null = null;
+  if (raw !== "none" && raw !== "clear") {
+    expectedTier = validTier(raw);
+    if (!expectedTier) {
+      throw new Error("Tier must be cheap, mid, frontier, or none");
+    }
+  }
+  const res = await client.label(id, expectedTier);
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(
+    expectedTier
+      ? `Labeled log ${id} as expected ${expectedTier}.`
+      : `Cleared the expected tier for log ${id}.`,
+  );
+}
+
+async function cmdQueue(client: RouteWiseClient, flags: ParsedArgs["flags"]): Promise<void> {
+  requireKey(client);
+  const res = await client.labelingQueue(limitFrom(flags, 25));
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(printQueue(res).join("\n"));
+}
+
+async function cmdExplain(client: RouteWiseClient, flags: ParsedArgs["flags"], positionals: string[]): Promise<void> {
+  requireKey(client);
+  const options = await askOptionsFrom(flags, positionals);
+  const res = await client.explain(options);
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(printExplain(res).join("\n"));
+}
+
+async function cmdSavings(client: RouteWiseClient, flags: ParsedArgs["flags"]): Promise<void> {
+  requireKey(client);
+  const res = await client.savingsReport(daysFrom(flags));
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(printSavings(res).join("\n"));
+}
+
+async function cmdInsights(client: RouteWiseClient, flags: ParsedArgs["flags"]): Promise<void> {
+  requireKey(client);
+  const res = await client.spendInsights(hoursFrom(flags));
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(printSpendInsights(res).join("\n"));
+}
+
+async function cmdTags(client: RouteWiseClient, flags: ParsedArgs["flags"]): Promise<void> {
+  requireKey(client);
+  const res = await client.tagAnalytics(daysFrom(flags));
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(printTags(res).join("\n"));
+}
+
+async function cmdReliability(client: RouteWiseClient, flags: ParsedArgs["flags"]): Promise<void> {
+  requireKey(client);
+  const res = await client.reliability();
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(printReliability(res).join("\n"));
+}
+
+async function cmdPolicyAnalytics(client: RouteWiseClient, flags: ParsedArgs["flags"]): Promise<void> {
+  requireKey(client);
+  const res = await client.policyAnalytics();
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(printPolicies(res).join("\n"));
+}
+
+async function cmdSimulate(client: RouteWiseClient, flags: ParsedArgs["flags"], positionals: string[]): Promise<void> {
+  requireKey(client);
+  let queries = positionals.map((q) => q.trim()).filter(Boolean);
+  if (queries.length === 0 && !process.stdin.isTTY) {
+    queries = readFileSync(0, "utf8")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+  const sourceRaw = flagValue(flags, "source");
+  if (sourceRaw && sourceRaw !== "logs" && sourceRaw !== "queries") {
+    throw new Error("--source must be logs or queries");
+  }
+  const source =
+    sourceRaw === "logs" ? "logs" : sourceRaw === "queries" ? "queries" : queries.length > 0 ? "queries" : "logs";
+  const policyRaw = flagValue(flags, "policy");
+  const policy = validSupportMode(policyRaw);
+  if (policyRaw && !policy) {
+    throw new Error("--policy must be generic, 2tier, or 3tier");
+  }
+  const maxTierRaw = flagValue(flags, "max-tier");
+  const maxTier = validTier(maxTierRaw);
+  if (maxTierRaw && !maxTier) {
+    throw new Error("--max-tier must be cheap, mid, or frontier");
+  }
+  const thresholdRaw = flagValue(flags, "threshold");
+  let threshold = 1;
+  if (thresholdRaw) {
+    threshold = Number(thresholdRaw);
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 2) {
+      throw new Error("--threshold must be a number between 0 and 2");
+    }
+  }
+  if (source === "queries" && queries.length === 0) {
+    throw new Error('Usage: routewise simulate "<query>" [more queries…] (or --source logs)');
+  }
+  const res = await client.simulate({
+    source,
+    limit: limitFrom(flags, 100),
+    queries: source === "queries" ? queries : undefined,
+    policy: policy ?? "generic",
+    threshold,
+    maxTier: maxTier ?? undefined,
+  });
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(printSimulation(res).join("\n"));
+}
+
+async function cmdHealth(client: RouteWiseClient, flags: ParsedArgs["flags"]): Promise<void> {
+  requireKey(client);
+  const res = await client.providerHealth();
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(printProviderHealth(res).join("\n"));
+}
+
+async function cmdTimeline(client: RouteWiseClient, flags: ParsedArgs["flags"]): Promise<void> {
+  requireKey(client);
+  const res = await client.providerTimeline(limitFrom(flags, 50), hoursFrom(flags));
+  if (flagBool(flags, "json")) {
+    printJson(res);
+    return;
+  }
+  console.log(printTimeline(res).join("\n"));
+}
+
+async function cmdExport(client: RouteWiseClient, flags: ParsedArgs["flags"], positionals: string[]): Promise<void> {
+  requireKey(client);
+  const what = positionals[0];
+  let body: string;
+  if (what === "logs") {
+    const limit = positiveInt(flagValue(flags, "limit"), 1000, 5000);
+    body = await client.exportLogsCsv({ ...logFiltersFrom(flags), limit });
+  } else if (what === "chargeback") {
+    body = await client.exportChargebackCsv(daysFrom(flags));
+  } else {
+    throw new Error("Usage: routewise export <logs|chargeback> [--out file]");
+  }
+  const out = flagValue(flags, "out")?.trim();
+  if (out) {
+    writeFileSync(out, body, "utf8");
+    console.log(`Wrote ${body.length} bytes to ${out}`);
+    return;
+  }
+  process.stdout.write(body.endsWith("\n") ? body : `${body}\n`);
 }
 
 export async function run(argv: string[]): Promise<number> {
@@ -922,6 +1200,37 @@ export async function run(argv: string[]): Promise<number> {
       case "analytics":
         await cmdAnalytics(client, flags);
         break;
+      case "savings":
+        await cmdSavings(client, flags);
+        break;
+      case "insights":
+        await cmdInsights(client, flags);
+        break;
+      case "tags":
+        await cmdTags(client, flags);
+        break;
+      case "reliability":
+        await cmdReliability(client, flags);
+        break;
+      case "policy-analytics":
+      case "policies":
+        await cmdPolicyAnalytics(client, flags);
+        break;
+      case "simulate":
+        await cmdSimulate(client, flags, positionals);
+        break;
+      case "explain":
+        await cmdExplain(client, flags, positionals);
+        break;
+      case "health":
+        await cmdHealth(client, flags);
+        break;
+      case "timeline":
+        await cmdTimeline(client, flags);
+        break;
+      case "export":
+        await cmdExport(client, flags, positionals);
+        break;
       case "pricing":
         await cmdPricing(client, flags);
         break;
@@ -938,6 +1247,12 @@ export async function run(argv: string[]): Promise<number> {
         break;
       case "feedback":
         await cmdFeedback(client, flags, positionals);
+        break;
+      case "label":
+        await cmdLabel(client, flags, positionals);
+        break;
+      case "queue":
+        await cmdQueue(client, flags);
         break;
       case "whoami":
         return await cmdWhoami(client, flags);
