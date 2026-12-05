@@ -116,8 +116,20 @@ or redirected, the markdown markup is stripped but **no ANSI codes are emitted**
 | `routewise logs [--limit N]` | Recent request log lines |
 | `routewise log <id>` | Full detail (incl. response) for one log entry |
 | `routewise analytics` | Cost analytics + per-day breakdown + spend by team |
+| `routewise savings [--days N]` | Shareable savings snapshot: spend, cache, downgrades |
+| `routewise insights [--window-hours N]` | Why spend moved, with drivers + recommendations |
+| `routewise tags [--days N]` | Spend, savings and tier mix by feature tag |
+| `routewise reliability` | Calibration, MAE/ECE and per-tier reliability |
+| `routewise policy-analytics` | Replay traffic through emma/lisa/kate at today's prices |
+| `routewise simulate "<q>"` | Replay queries or logs through a policy (no LLM call) |
+| `routewise explain "<q>"` | Score + chosen tier with no provider call |
 | `routewise compare` / `calibrate` | Threshold-vs-cost recommendations (JSON) |
-| `routewise feedback <id> <up\|down> [reason]` | Submit thumbs up/down on an answer |
+| `routewise feedback <id> <up\|down> [reason]` | Submit thumbs up/down (optionally `--expected-tier`) |
+| `routewise label <id> <tier\|none>` | Record (or clear) the tier a person expected |
+| `routewise queue [--limit N]` | Review queue: down-voted and unlabeled requests first |
+| `routewise health` | Circuit-breaker and key-pool state |
+| `routewise timeline [--hours N]` | Recent circuit transitions and failovers |
+| `routewise export logs\|chargeback` | Filtered CSV, to stdout or `--out file` |
 | `routewise pricing` | Model price list |
 | `routewise providers` | Supported providers + models |
 | `routewise byom` | Bring your own model — set/remove/list per-tier overrides |
