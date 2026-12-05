@@ -20,6 +20,16 @@ const VALUE_FLAGS = new Set([
   "key",
   "team",
   "feature",
+  "days",
+  "window-hours",
+  "hours",
+  "source",
+  "queries",
+  "policy",
+  "max-tier",
+  "out",
+  "expected-tier",
+  "query",
 ]);
 
 export function normalizeFlagName(name: string): string {
