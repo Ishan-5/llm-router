@@ -300,3 +300,187 @@ test("no tags means no tag headers at all", async () => {
   assert.equal(headers["x-routewise-team"], undefined);
   assert.equal(headers["x-routewise-feature"], undefined);
 });
+test("explain posts the same route body to /route/explain", async () => {
+  let capturedUrl = "";
+  let capturedBody = "";
+  const client = new RouteWiseClient({
+    apiKey: "rw_test",
+    baseUrl: "https://example.com",
+    fetchImpl: (async (url: RequestInfo | URL, init?: RequestInit) => {
+      capturedUrl = String(url);
+      capturedBody = String(init?.body ?? "");
+      return jsonResponse({ query: "q", difficulty_score: 4, tier: "mid" });
+    }) as typeof fetch,
+  });
+  const res = await client.explain({ query: "q", model: "lisa", threshold: 2, overrideTier: "frontier" });
+  assert.equal(capturedUrl, "https://example.com/route/explain");
+  assert.deepEqual(JSON.parse(capturedBody), {
+    query: "q",
+    override_tier: "frontier",
+    threshold: 2,
+    support_mode: "3tier",
+  });
+  assert.equal(res["tier"], "mid");
+});
+
+test("label posts the expected tier and can clear it", async () => {
+  const bodies: unknown[] = [];
+  const client = new RouteWiseClient({
+    apiKey: "rw_test",
+    baseUrl: "https://example.com",
+    fetchImpl: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")));
+      return jsonResponse({ ok: true });
+    }) as typeof fetch,
+  });
+  await client.label(7, "frontier");
+  await client.label(7, null);
+  assert.deepEqual(bodies, [
+    { request_log_id: 7, expected_tier: "frontier" },
+    { request_log_id: 7, expected_tier: null },
+  ]);
+});
+
+test("feedback carries an optional expected tier", async () => {
+  let capturedBody = "";
+  const client = new RouteWiseClient({
+    apiKey: "rw_test",
+    baseUrl: "https://example.com",
+    fetchImpl: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = String(init?.body ?? "");
+      return jsonResponse({ ok: true });
+    }) as typeof fetch,
+  });
+  await client.feedback(9, "down", "wrong tier", "mid");
+  assert.deepEqual(JSON.parse(capturedBody), {
+    request_log_id: 9,
+    feedback: "down",
+    reason: "wrong tier",
+    expected_tier: "mid",
+  });
+});
+
+test("logs forwards filters and clamps the limit", async () => {
+  let capturedUrl = "";
+  const client = new RouteWiseClient({
+    apiKey: "rw_test",
+    baseUrl: "https://example.com",
+    fetchImpl: (async (url: RequestInfo | URL) => {
+      capturedUrl = String(url);
+      return jsonResponse([]);
+    }) as typeof fetch,
+  });
+  await client.logs({
+    limit: 500,
+    team: "growth",
+    feature: "onboarding",
+    tier: "cheap",
+    cacheHit: false,
+    budgetCapped: true,
+    query: "refund",
+  });
+  const url = new URL(capturedUrl);
+  assert.equal(url.pathname, "/logs");
+  assert.equal(url.searchParams.get("limit"), "100");
+  assert.equal(url.searchParams.get("team_id"), "growth");
+  assert.equal(url.searchParams.get("feature_tag"), "onboarding");
+  assert.equal(url.searchParams.get("tier"), "cheap");
+  assert.equal(url.searchParams.get("cache_hit"), "false");
+  assert.equal(url.searchParams.get("budget_capped"), "true");
+  assert.equal(url.searchParams.get("q"), "refund");
+});
+
+test("export endpoints return CSV text and clamp their window", async () => {
+  const urls: string[] = [];
+  const client = new RouteWiseClient({
+    apiKey: "rw_test",
+    baseUrl: "https://example.com",
+    fetchImpl: (async (url: RequestInfo | URL) => {
+      urls.push(String(url));
+      return new Response("id,tier\n1,cheap\n", { status: 200 });
+    }) as typeof fetch,
+  });
+  const logs = await client.exportLogsCsv({ limit: 9999, team: "growth" });
+  assert.match(logs, /id,tier/);
+  assert.equal(new URL(urls[0]).searchParams.get("limit"), "5000");
+  assert.equal(new URL(urls[0]).searchParams.get("team_id"), "growth");
+
+  const chargeback = await client.exportChargebackCsv(999);
+  assert.match(chargeback, /id,tier/);
+  assert.equal(new URL(urls[1]).pathname, "/export/chargeback.csv");
+  assert.equal(new URL(urls[1]).searchParams.get("days"), "365");
+});
+
+test("reporting endpoints hit their paths with clamped windows", async () => {
+  const urls: string[] = [];
+  const client = new RouteWiseClient({
+    apiKey: "rw_test",
+    baseUrl: "https://example.com",
+    fetchImpl: (async (url: RequestInfo | URL) => {
+      urls.push(String(url));
+      return jsonResponse({});
+    }) as typeof fetch,
+  });
+  await client.savingsReport(7);
+  await client.spendInsights(999);
+  await client.tagAnalytics(0);
+  await client.policyAnalytics();
+  await client.reliability();
+  const paths = urls.map((u) => new URL(u).pathname);
+  assert.deepEqual(paths, [
+    "/report/savings",
+    "/spend-insights",
+    "/analytics/tags",
+    "/policy-analytics",
+    "/stats/reliability",
+  ]);
+  assert.equal(new URL(urls[0]).searchParams.get("days"), "7");
+  assert.equal(new URL(urls[1]).searchParams.get("window_hours"), "168");
+  assert.equal(new URL(urls[2]).searchParams.get("days"), "1");
+});
+
+test("simulate posts a clamped estimate request", async () => {
+  let capturedBody = "";
+  const client = new RouteWiseClient({
+    apiKey: "rw_test",
+    baseUrl: "https://example.com",
+    fetchImpl: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = String(init?.body ?? "");
+      return jsonResponse({ is_estimate: true });
+    }) as typeof fetch,
+  });
+  await client.simulate({
+    source: "queries",
+    queries: ["  a ", "", "b"],
+    policy: "3tier",
+    threshold: 5,
+    maxTier: "mid",
+    limit: 9999,
+  });
+  assert.deepEqual(JSON.parse(capturedBody), {
+    source: "queries",
+    limit: 500,
+    policy: "3tier",
+    threshold: 2,
+    queries: ["a", "b"],
+    max_tier: "mid",
+  });
+});
+
+test("provider health and timeline hit their paths", async () => {
+  const urls: string[] = [];
+  const client = new RouteWiseClient({
+    apiKey: "rw_test",
+    baseUrl: "https://example.com",
+    fetchImpl: (async (url: RequestInfo | URL) => {
+      urls.push(String(url));
+      return jsonResponse({});
+    }) as typeof fetch,
+  });
+  await client.providerHealth();
+  await client.providerTimeline(999, 0);
+  assert.equal(new URL(urls[0]).pathname, "/providers/health");
+  assert.equal(new URL(urls[1]).pathname, "/providers/timeline");
+  assert.equal(new URL(urls[1]).searchParams.get("limit"), "200");
+  assert.equal(new URL(urls[1]).searchParams.get("hours"), "1");
+});
