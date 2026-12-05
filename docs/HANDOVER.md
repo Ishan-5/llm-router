@@ -4,7 +4,7 @@ Living context for a fresh session. This is a **dated snapshot**, not a live
 dashboard. Verify the current state with `git status`, `git log`, and the test
 commands below before trusting any number here.
 
-Last updated: **2026-12-03**
+Last updated: **2026-12-05**
 
 ## Start here
 
@@ -63,22 +63,25 @@ Recent shipped surface:
 
 ### Other surfaces
 
-- CLI (`cli/`): ask/stream/chat/models/whoami/doctor/evaluate/login/byom.
-- Python SDK (`sdk/`).
+- CLI (`cli/`): mirrors the API-key surfaces — ask/stream/chat, explain, label,
+  review queue, savings/insights/tags, reliability, policy replay, simulate,
+  provider health/timeline, CSV export, models/whoami/doctor/login/byom.
+- Python SDK (`sdk/`): same coverage as the CLI's client, including explain,
+  feedback/label, labeling queue, reporting endpoints and provider health.
 - MCP stdio server (`backend/router/mcp_server.py`).
 - Prometheus metrics, Grafana dashboards, health probes.
 - Docker + Render backend, Vercel frontend, GitHub Actions CI.
 
 ## Verification snapshot
 
-As of 2026-12-03:
+As of 2026-12-05:
 
 | Check | Result |
 |---|---|
-| Backend pytest | 415 passed |
-| CLI `node:test` | 67 tests |
-| README badge / full suite | 482 |
-| README/number guard | 48 passed |
+| Backend pytest | 435 passed |
+| CLI `node:test` | 79 tests |
+| README badge / full suite | 514 |
+| README/number guard | 53 passed |
 
 These are snapshots. Re-run the commands; the README badge is the source of
 truth for the full-suite total. If you add a test, update the badge and the
