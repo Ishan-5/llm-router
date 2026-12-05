@@ -1,6 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { metaLine, money, num, printAnalytics, printLogRow, printStats } from "../src/output.js";
+import {
+  metaLine,
+  money,
+  num,
+  printAnalytics,
+  printExplain,
+  printLogRow,
+  printReliability,
+  printSavings,
+  printStats,
+  printTimeline,
+} from "../src/output.js";
 
 test("money formatting", () => {
   assert.equal(money(0.00012345), "$0.00012");
@@ -140,4 +151,91 @@ test("printAnalytics reports an unlimited budget", () => {
     budget: { state: "unlimited" },
   }).join("\n");
   assert.match(text, /Budget\s+unlimited/);
+});
+test("printExplain names the deciding boundary", () => {
+  const text = printExplain({
+    query: "design a rate limiter",
+    difficulty_score: 6.4,
+    tier: "mid",
+    policy: "generic",
+    threshold: 1,
+    cheap_ceil: 3.8,
+    frontier_floor: 7.1,
+    boundary: { decided_by: "cheap_ceil", value: 3.8, distance: 2.6, side: "above" },
+    summary: "Scored 6.4, above the cheap cut, so it goes to mid.",
+  }).join("\n");
+  assert.match(text, /Score:\s+6\.4/);
+  assert.match(text, /Tier:\s+mid/);
+  assert.match(text, /decided_by|cheap_ceil/);
+  assert.match(text, /goes to mid/);
+});
+
+test("printReliability shows MAE, ECE and per-tier fallbacks", () => {
+  const text = printReliability({
+    sample: { total: 100, scored: 100, labeled: 40, judged: 10, with_feedback: 5 },
+    mae: 1.01,
+    ece: 0.04,
+    borderline_share: 0.12,
+    tiers: [
+      {
+        tier: "cheap",
+        requests: 60,
+        avg_cost: 0.0002,
+        avg_latency_ms: 420,
+        fallback_rate: 0.05,
+        avg_quality: 4.1,
+        feedback_up: 3,
+        feedback_down: 1,
+      },
+    ],
+  }).join("\n");
+  assert.match(text, /MAE:\s+1\.01/);
+  assert.match(text, /Borderline:\s+12\.0%/);
+  assert.match(text, /cheap\s+60/);
+  assert.match(text, /5\.0%/);
+});
+
+test("printSavings labels the window and downgrade count", () => {
+  const text = printSavings({
+    window_days: 30,
+    headline: "RouteWise saved $10.00 (50%) versus frontier.",
+    summary: {
+      requests: 120,
+      cost_usd: 10,
+      hypothetical_frontier_usd: 20,
+      savings_usd: 10,
+      savings_pct: 50,
+      cache_hits: 12,
+      cache_hit_rate_pct: 10,
+      cache_savings_usd: 1,
+      fallback_rate_pct: 2,
+    },
+    downgraded_requests: 4,
+    downgrade_rate_pct: 3.3,
+    by_tier: [{ tier: "cheap", requests: 80, cost_usd: 2 }],
+  }).join("\n");
+  assert.match(text, /Window:\s+30 days/);
+  assert.match(text, /Savings:\s+\$10\.00000 \(50\.0%\)/);
+  assert.match(text, /Downgrades:\s+4/);
+  assert.match(text, /cheap\s+\$2\.00000/);
+});
+
+test("printTimeline formats circuit transitions and failovers", () => {
+  const text = printTimeline({
+    window_hours: 24,
+    count: 2,
+    events: [
+      { at: "2026-12-05T10:00:00", kind: "circuit", tier: "frontier", event: "open" },
+      {
+        at: "2026-12-05T09:00:00",
+        kind: "request",
+        event: "fallback",
+        detail: { from: "frontier", to: "mid", reason: "timeout" },
+      },
+    ],
+  }).join("\n");
+  assert.match(text, /2 events/);
+  assert.match(text, /open frontier/);
+  assert.match(text, /fallback\s+frontier -> mid/);
+  assert.match(text, /timeout/);
 });
