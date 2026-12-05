@@ -83,6 +83,25 @@ export interface ChatOptions {
   feature?: string;
 }
 
+export interface LogFilters {
+  limit?: number;
+  team?: string;
+  feature?: string;
+  tier?: RouteTier;
+  cacheHit?: boolean;
+  budgetCapped?: boolean;
+  query?: string;
+}
+
+export interface SimulateOptions {
+  source?: "logs" | "queries";
+  limit?: number;
+  queries?: string[];
+  policy?: SupportMode;
+  threshold?: number;
+  maxTier?: RouteTier;
+}
+
 export interface RouteWiseClientOptions {
   apiKey?: string | null;
   baseUrl?: string;
@@ -303,6 +322,18 @@ export class RouteWiseClient {
     return (await res.json()) as JsonRecord;
   }
 
+  async explain(options: AskOptions): Promise<JsonRecord> {
+    const body = this.routeBody(options);
+    const res = await this.request("POST", "/route/explain", body, undefined, options.timeoutMs ?? 60_000, options);
+    return (await res.json()) as JsonRecord;
+  }
+
+  async label(logId: number, expectedTier: RouteTier | null): Promise<JsonRecord> {
+    const body: JsonRecord = { request_log_id: logId, expected_tier: expectedTier };
+    const res = await this.request("POST", "/route/label", body);
+    return (await res.json()) as JsonRecord;
+  }
+
   async *askStream(
     options: AskOptions,
   ): AsyncGenerator<string | JsonRecord, void, unknown> {
@@ -380,13 +411,20 @@ export class RouteWiseClient {
     return (await res.json()) as JsonRecord;
   }
 
-  async logs(limit = 50): Promise<Array<JsonRecord>> {
-    const res = await this.request(
-      "GET",
-      "/logs",
-      undefined,
-      { limit: Math.min(Math.max(1, limit), 100) },
-    );
+  private logParams(filters: LogFilters, maxLimit = 100): Record<string, string | number | undefined> {
+    return {
+      limit: Math.min(Math.max(1, filters.limit ?? 50), maxLimit),
+      team_id: filters.team,
+      feature_tag: filters.feature,
+      tier: filters.tier,
+      cache_hit: filters.cacheHit === undefined ? undefined : String(filters.cacheHit),
+      budget_capped: filters.budgetCapped === undefined ? undefined : String(filters.budgetCapped),
+      q: filters.query,
+    };
+  }
+
+  async logs(filters: LogFilters = {}): Promise<Array<JsonRecord>> {
+    const res = await this.request("GET", "/logs", undefined, this.logParams(filters));
     return (await res.json()) as Array<JsonRecord>;
   }
 
@@ -395,8 +433,76 @@ export class RouteWiseClient {
     return (await res.json()) as JsonRecord;
   }
 
+  async exportLogsCsv(filters: LogFilters = {}): Promise<string> {
+    const params = this.logParams({ ...filters, limit: filters.limit ?? 1000 }, 5000);
+    const res = await this.request("GET", "/export/logs.csv", undefined, params);
+    return res.text();
+  }
+
+  async exportChargebackCsv(days = 30): Promise<string> {
+    const res = await this.request("GET", "/export/chargeback.csv", undefined, {
+      days: Math.min(Math.max(1, days), 365),
+    });
+    return res.text();
+  }
+
+  async labelingQueue(limit = 25): Promise<JsonRecord> {
+    const res = await this.request("GET", "/labeling/queue", undefined, {
+      limit: Math.min(Math.max(1, limit), 100),
+    });
+    return (await res.json()) as JsonRecord;
+  }
+
   async analytics(): Promise<JsonRecord> {
     const res = await this.request("GET", "/analytics");
+    return (await res.json()) as JsonRecord;
+  }
+
+  async savingsReport(days = 30): Promise<JsonRecord> {
+    const res = await this.request("GET", "/report/savings", undefined, {
+      days: Math.min(Math.max(1, days), 365),
+    });
+    return (await res.json()) as JsonRecord;
+  }
+
+  async spendInsights(windowHours = 24): Promise<JsonRecord> {
+    const res = await this.request("GET", "/spend-insights", undefined, {
+      window_hours: Math.min(Math.max(1, windowHours), 168),
+    });
+    return (await res.json()) as JsonRecord;
+  }
+
+  async tagAnalytics(days = 30): Promise<JsonRecord> {
+    const res = await this.request("GET", "/analytics/tags", undefined, {
+      days: Math.min(Math.max(1, days), 365),
+    });
+    return (await res.json()) as JsonRecord;
+  }
+
+  async policyAnalytics(): Promise<JsonRecord> {
+    const res = await this.request("GET", "/policy-analytics");
+    return (await res.json()) as JsonRecord;
+  }
+
+  async reliability(): Promise<JsonRecord> {
+    const res = await this.request("GET", "/stats/reliability");
+    return (await res.json()) as JsonRecord;
+  }
+
+  async simulate(options: SimulateOptions = {}): Promise<JsonRecord> {
+    const body: JsonRecord = {
+      source: options.source ?? "logs",
+      limit: Math.min(Math.max(1, options.limit ?? 100), 500),
+      policy: options.policy ?? "generic",
+      threshold: Math.min(Math.max(0, options.threshold ?? 1), 2),
+    };
+    if (options.queries && options.queries.length > 0) {
+      body["queries"] = options.queries.map((q) => q.trim()).filter((q) => q.length > 0).slice(0, 50);
+    }
+    if (options.maxTier) {
+      body["max_tier"] = options.maxTier;
+    }
+    const res = await this.request("POST", "/simulate", body);
     return (await res.json()) as JsonRecord;
   }
 
@@ -407,6 +513,19 @@ export class RouteWiseClient {
 
   async calibrate(): Promise<JsonRecord> {
     const res = await this.request("GET", "/calibrate");
+    return (await res.json()) as JsonRecord;
+  }
+
+  async providerHealth(): Promise<JsonRecord> {
+    const res = await this.request("GET", "/providers/health");
+    return (await res.json()) as JsonRecord;
+  }
+
+  async providerTimeline(limit = 50, hours = 24): Promise<JsonRecord> {
+    const res = await this.request("GET", "/providers/timeline", undefined, {
+      limit: Math.min(Math.max(1, limit), 200),
+      hours: Math.min(Math.max(1, hours), 168),
+    });
     return (await res.json()) as JsonRecord;
   }
 
@@ -425,10 +544,18 @@ export class RouteWiseClient {
     return (await res.json()) as JsonRecord;
   }
 
-  async feedback(logId: number, feedback: "up" | "down", reason?: string): Promise<JsonRecord> {
+  async feedback(
+    logId: number,
+    feedback: "up" | "down",
+    reason?: string,
+    expectedTier?: RouteTier,
+  ): Promise<JsonRecord> {
     const body: JsonRecord = { request_log_id: logId, feedback };
     if (reason !== undefined && reason.trim() !== "") {
       body["reason"] = reason;
+    }
+    if (expectedTier) {
+      body["expected_tier"] = expectedTier;
     }
     const res = await this.request("POST", "/route/feedback", body);
     return (await res.json()) as JsonRecord;
