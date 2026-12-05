@@ -1,8 +1,17 @@
 {
   "name": "routewise",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The cost-aware LLM request router, from your terminal. Auto-routes every query to the cheapest model tier that can handle it.",
   "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ishan-5/llm-router.git",
+    "directory": "cli"
+  },
+  "homepage": "https://github.com/Ishan-5/llm-router#-terminal-cli",
+  "bugs": {
+    "url": "https://github.com/Ishan-5/llm-router/issues"
+  },
   "type": "module",
   "bin": {
     "routewise": "dist/src/cli.js"
