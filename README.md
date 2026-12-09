@@ -5,7 +5,7 @@
   <a href="https://github.com/Ishan-5/llm-router"><img src="https://img.shields.io/badge/⭐-Star_on_GitHub-FFD700?style=for-the-badge&labelColor=111" /></a>
 </p>
 
-<h1 align="center">⚡ RouteWise</h1>
+<h1 align="center">⚡ RouteWise ⚡</h1>
 
 <h3 align="center"><b>Route every query to the cheapest model that answers it well.</b></h3>
 
